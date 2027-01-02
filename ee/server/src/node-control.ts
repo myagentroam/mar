@@ -450,7 +450,11 @@ export class NodeControl extends NodeIdentityControl {
    */
   requestNodeIdleUpgrade(
     nodeId: string,
-    data: { readonly targetVersion: string; readonly attemptId: string },
+    data: {
+      readonly targetVersion: string;
+      readonly attemptId: string;
+      readonly npmRegistry?: string;
+    },
     expectedSocket: WebSocket
   ): Promise<unknown> {
     return this.requestBroker.requestNodeIdleUpgrade(nodeId, data, expectedSocket);
@@ -473,6 +477,7 @@ export class NodeControl extends NodeIdentityControl {
       // registry row read earlier: a replaced socket may already run a newer version.
       nodeAppVersion: fresh?.nodeAppVersion ?? '',
       supervisedUpgrade: fresh?.metadata?.supervisedUpgrade === true,
+      registrySupported: fresh?.metadata?.upgradeRegistry === true,
       idleOnlySupported: fresh?.metadata?.idleOnlyUpgrade === true,
       progressSupported: fresh?.metadata?.upgradeProgress?.apiVersion === 1,
       legacyProcessId: fresh?.metadata?.legacyUpgradeStartup?.processId,

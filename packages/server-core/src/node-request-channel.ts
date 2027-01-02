@@ -141,7 +141,11 @@ export class NodeRequestChannel {
    */
   requestNodeIdleUpgrade(
     nodeId: string,
-    data: { readonly targetVersion: string; readonly attemptId: string },
+    data: {
+      readonly targetVersion: string;
+      readonly attemptId: string;
+      readonly npmRegistry?: string;
+    },
     /** Connection verified by the policy owner; a swap before send aborts locally. */
     expectedSocket: WebSocket,
     observe?: RequestObserver

@@ -1,6 +1,6 @@
 ---
 title: Upgrade MyAgentRoam
-lastUpdated: 2026-12-25
+lastUpdated: 2027-01-02
 ---
 
 # Upgrade MyAgentRoam
@@ -19,6 +19,12 @@ Older combined Server databases cannot be upgraded directly. Rehearse the upgrad
 
 `SERVER_DATABASE_LEDGER_UNSUPPORTED` means the new Server does not accept the old ledger format; deleting the migration table is not a remedy. Do not downgrade an enterprise database to a Core-only schema. Supported upgrades after this transition apply incremental Core/Enterprise migrations automatically. On failure, keep services stopped and restore a backup with its matching application version.
 
+## Choose a registry for Node upgrades
+
+Before a manual push or idle auto-upgrade, check **Admin → System Configuration → Node upgrade npm registry**. New and existing deployments default to the official npm registry (`https://registry.npmjs.org/`). For an internal network, have a system administrator select **Edit**, enter a trusted HTTPS registry accessible from both Server and the Nodes, and select **Save**. Do not include credentials, query parameters or fragments. Configure any required authentication separately for each service account.
+
+Server checks versions there, and supported Nodes install from the same registry. Older Nodes still use their local npm settings for installation. Saving affects subsequent checks and upgrades, not upgrades already dispatched. If a registry is unavailable, there is no automatic fallback. To switch back, select **Edit → Restore default → Save** and refresh the Nodes list to check the target version.
+
 ## Routine upgrades
 
 Reserve space for the new version before upgrading. Do not store personal files in `node-versions` under the Node data directory. After the upgraded Node first authenticates, a Supervisor with automatic cleanup keeps the current and previous versions and tries to remove older managed installations. Cleanup cannot free space for the current installation or replace backups. If installer exit is uncertain, the Node can serve work but refuses new upgrades. If you see `NODE_UPGRADE_RESULT_INVALID` in the logs, check the installer and upgrade records before retrying. Do not delete the records to force a retry.
@@ -26,7 +32,7 @@ Reserve space for the new version before upgrading. Do not store personal files 
 1. Back up MySQL, each Node's private configuration and SQLite data, required Workspaces, and Agent-specific configuration/history. Use [Backup and restore](backup-restore.md) to confirm data paths and recovery readiness.
 2. Choose a maintenance window without critical runs or terminals.
 3. Upgrade Server and Web first; confirm migrations and `/health`. Refresh open browser tabs to load the matching Web version.
-4. Server queries published `@myagentroam/node` versions using its service account's npm configuration. Choose the highest stable version that is at least `0.17.0` without exceeding the Server version. If the matching Server version is unpublished, a lower version is eligible only when it meets both conditions. Do not send a floating `latest` tag to Supervisor or upgrade Node beyond Server. Queries and installation use each service account's own npm configuration; no separate registry setting is required.
+4. Server queries published `@myagentroam/node` versions using the configured registry. Choose the highest stable version that is at least `0.17.0` without exceeding the Server version. If the matching Server version is unpublished, a lower version is eligible only when it meets both conditions. Do not send a floating `latest` tag to Supervisor or upgrade Node beyond Server.
 5. **Save your work first. Restarting the Node disconnects terminals.** In **Admin → Nodes**, select **Upgrade X.Y.Z** beside the current version or choose **Push upgrade** in Node details. Check the Node name and target version before confirming. While waiting for active runs to finish, the Node does not start new tasks, dispatch queued messages, or open new terminals. You can cancel during **Waiting for Runs**, but not once the status changes to **Ready to Restart**. On an older Node, first upgrade the npm package manually and configure `mar-node supervise` through [Linux systemd](node-linux.md), [Windows Task Scheduler](node-windows.md), or [macOS launchd](node-macos.md).
 6. Supervisor installs the exact package, rebuilds `node-pty` for the target platform, and validates the new version before switching. A compatible Supervisor updates with the Node and uses that version again after a service restart. If installation fails, the previous version starts automatically.
 7. After the Node reconnects, verify a new session, file read, and terminal. Restart the service or host and confirm that Node starts automatically.

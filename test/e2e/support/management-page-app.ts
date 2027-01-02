@@ -71,6 +71,17 @@ const nodes = Array.from({ length: many ? 85 : 45 }, (_, index) => ({
 }));
 const idleUpgradeEnabled = ref(true);
 const deploymentIdleEnabled = ref(false);
+let registry = 'https://registry.npmjs.org/';
+const settingsSnapshot = () => ({
+  nodeIdleUpgradeEnabled: deploymentIdleEnabled.value,
+  nodeUpgradeRegistry: registry,
+  auditRetentionDays: 180,
+  useResourceUrl: true,
+  webPushEnabled: false,
+  htmlPreviewOrigin: '',
+  smtpConfiguration: '{}',
+  searxngConfiguration: '{}'
+});
 const managementWritable = ref(true);
 
 declare global {
@@ -118,10 +129,13 @@ window.managementPageFixture = {
           const body = JSON.parse(entry.body ?? '{"enabled":false}') as { enabled?: boolean };
           idleUpgradeEnabled.value = body.enabled === true;
           entry.resolve({ enabled: idleUpgradeEnabled.value });
+        } else if (pathname === '/api/system-settings/node-upgrade-registry') {
+          registry = JSON.parse(entry.body ?? '{}').registry;
+          entry.resolve(settingsSnapshot());
         } else if (pathname === '/api/system-settings/node-idle-upgrade') {
           const body = JSON.parse(entry.body ?? '{"enabled":false}') as { enabled?: boolean };
           deploymentIdleEnabled.value = body.enabled === true;
-          entry.resolve({ nodeIdleUpgradeEnabled: deploymentIdleEnabled.value });
+          entry.resolve(settingsSnapshot());
         } else if (pathname.endsWith('/upgrade-history')) {
           entry.resolve({
             attempts: [
@@ -147,10 +161,7 @@ window.managementPageFixture = {
             total: 1
           });
         } else {
-          entry.resolve({
-            nodeIdleUpgradeEnabled: deploymentIdleEnabled.value,
-            smtpConfiguration: '{}'
-          });
+          entry.resolve(settingsSnapshot());
         }
       } else if (secrets) {
         if (url.pathname.endsWith('/fixture-secret/value')) {
@@ -329,6 +340,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const body = typeof init?.body === 'string' ? init.body : undefined;
   if (
     path.startsWith('/api/resources?') ||
+    path === '/api/system-settings/node-upgrade-registry' ||
     path === '/api/system-settings/node-idle-upgrade' ||
     path.startsWith('/api/environment-secrets') ||
     path.startsWith('/api/audit-events?') ||

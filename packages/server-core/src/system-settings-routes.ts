@@ -28,6 +28,7 @@ export function registerSystemSettingsRoutes(input: {
   readonly extensions?: readonly SystemSettingExtension[];
   readonly search?: SearxngPreferences;
   readonly resourceInput?: Pick<MarAgentResourceInputService, 'read' | 'write'>;
+  readonly nodeUpgradeRegistry?: SystemSettingExtension;
   readonly nodeIdleUpgrade?: {
     read(): Promise<{ readonly enabled: boolean }>;
     write(enabled: boolean): Promise<void>;
@@ -78,6 +79,7 @@ export function registerSystemSettingsRoutes(input: {
             }
           }
         ]),
+    ...(input.nodeUpgradeRegistry ? [input.nodeUpgradeRegistry] : []),
     ...(input.resourceInput === undefined
       ? []
       : [

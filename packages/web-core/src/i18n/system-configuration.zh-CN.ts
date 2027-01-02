@@ -39,6 +39,11 @@ export const systemConfigurationZhCN = {
       htmlPreviewOriginPlaceholder: 'https://preview.example.com（留空使用当前域名）',
       htmlPreviewOriginInvalid: '请输入不含路径的 HTTP 或 HTTPS Origin，或留空使用当前 Origin。',
       htmlPreviewCurrentOrigin: '当前控制台域名',
+      nodeUpgradeRegistry: '节点升级 npm 源',
+      nodeUpgradeRegistryDescription:
+        '手动升级和空闲自动升级共用此源。请确保 Server 和节点均可访问。',
+      nodeUpgradeRegistryInvalid: '请输入不含凭据、查询参数或片段的 HTTPS 地址。',
+      restoreRegistry: '恢复默认',
       nodeIdleUpgrade: '空闲自动升级',
       nodeIdleUpgradeDescription: '开启后，节点会在空闲时重启并升级。',
       smtp: '邮件SMTP配置',

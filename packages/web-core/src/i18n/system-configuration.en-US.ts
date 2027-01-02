@@ -43,6 +43,11 @@ export const systemConfigurationEnUS = {
       htmlPreviewOriginInvalid:
         'Enter an HTTP or HTTPS origin without a path, or leave this empty.',
       htmlPreviewCurrentOrigin: 'Current Console origin',
+      nodeUpgradeRegistry: 'Node upgrade npm registry',
+      nodeUpgradeRegistryDescription:
+        'Manual and idle auto-upgrades use this registry to check and install versions. Both Server and nodes need access.',
+      nodeUpgradeRegistryInvalid: 'Enter an HTTPS URL without credentials, a query or a fragment.',
+      restoreRegistry: 'Restore default',
       nodeIdleUpgrade: 'Idle auto-upgrade',
       nodeIdleUpgradeDescription: 'When enabled, nodes restart and upgrade when idle.',
       smtp: 'Email SMTP configuration',

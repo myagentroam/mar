@@ -4,6 +4,7 @@ import { terminateProcessTree } from '../process-tree.js';
 export interface SupervisorHandoff {
   readonly attemptId: string;
   readonly targetVersion: string;
+  readonly npmRegistry?: string;
   readonly credential: string;
 }
 
@@ -33,6 +34,7 @@ export function runSupervisedNodeChild(
       stdio: ['inherit', 'inherit', process.stderr.isTTY ? 'inherit' : 'pipe', 'ipc'],
       env: {
         ...process.env,
+        MAR_NODE_UPGRADE_REGISTRY_SUPPORTED: '1',
         MAR_NODE_SUPERVISOR_VERSION: supervisorVersion,
         MAR_NODE_SUPERVISED: process.env['MAR_QUICK_START_OWNER'] === '1' ? '0' : '1',
         MAR_NODE_UPGRADE_ATTEMPT_ID: upgradeAttemptId
@@ -185,6 +187,7 @@ export function runSupervisedNodeChild(
         typeof value['id'] !== 'string' ||
         typeof value['attemptId'] !== 'string' ||
         typeof value['targetVersion'] !== 'string' ||
+        (value['npmRegistry'] !== undefined && typeof value['npmRegistry'] !== 'string') ||
         typeof value['credential'] !== 'string'
       )
         return;
@@ -192,6 +195,7 @@ export function runSupervisedNodeChild(
       const request = {
         attemptId: value['attemptId'],
         targetVersion: value['targetVersion'],
+        ...(value['npmRegistry'] !== undefined ? { npmRegistry: value['npmRegistry'] } : {}),
         credential: value['credential']
       };
       accepting = true;

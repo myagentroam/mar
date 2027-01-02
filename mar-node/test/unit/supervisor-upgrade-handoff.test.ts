@@ -23,9 +23,11 @@ describe('Supervisor upgrade handoff', () => {
       const accepted = handoff.handoff({
         attemptId: 'attempt',
         targetVersion: '1.2.3',
+        npmRegistry: 'https://mirror.example/npm/',
         credential: 'secret'
       });
       const sent = parent.send.mock.calls[1]![0] as { id: string };
+      expect(sent).toMatchObject({ npmRegistry: 'https://mirror.example/npm/' });
       parent.emit('message', {
         type: 'node-upgrade-ack',
         channelId: hello.channelId,

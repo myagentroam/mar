@@ -1,3 +1,4 @@
+import { normalizeNodeUpgradeRegistry } from '@myagentroam/protocol';
 import { randomUUID } from 'node:crypto';
 import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, resolve, win32 } from 'node:path';
@@ -62,6 +63,9 @@ export async function installNodeVersion(
       });
       return 'resume';
     }
+    const registry = normalizeNodeUpgradeRegistry(request.npmRegistry);
+    if (request.npmRegistry !== undefined && !registry)
+      throw new Error('NODE_UPGRADE_REQUEST_INVALID');
     const targetVersion = request['targetVersion'];
     if (
       request['schemaVersion'] !== 1 ||
@@ -69,7 +73,13 @@ export async function installNodeVersion(
       !STABLE_VERSION.test(targetVersion)
     )
       throw new Error('NODE_UPGRADE_REQUEST_INVALID');
-    if (handoff && (targetVersion !== handoff.targetVersion || request.attemptId !== attemptId))
+    // The journal is read again after child exit. Never install from a different source than the IPC handoff.
+    if (
+      handoff &&
+      (targetVersion !== handoff.targetVersion ||
+        request.attemptId !== attemptId ||
+        request.npmRegistry !== handoff.npmRegistry)
+    )
       throw new Error('NODE_UPGRADE_REQUEST_INVALID');
     // A late installer can only write its own candidate, never the active version or a retry.
     const prefix = resolve(
@@ -97,6 +107,19 @@ export async function installNodeVersion(
       process.platform === 'win32' && process.argv.includes('--private-runtime')
         ? managedInstaller(process.execPath, process.env)
         : undefined;
+    // Apply the scoped override after the private Windows environment is constructed.
+    const baseEnv = runtime?.env ?? process.env;
+    const npmEnv = registry
+      ? {
+          ...Object.fromEntries(
+            Object.entries(baseEnv).filter(
+              ([key]) => !/^npm_config_(?:@myagentroam:)?registry$/iu.test(key)
+            )
+          ),
+          npm_config_registry: registry,
+          'npm_config_@myagentroam:registry': registry
+        }
+      : baseEnv;
     const npm = (args: string[]) =>
       runtime
         ? { command: runtime.command, args: [runtime.cli, ...args] }
@@ -107,7 +130,7 @@ export async function installNodeVersion(
       args: readonly string[],
       failure: string,
       inherit = false,
-      env = runtime?.env ?? process.env
+      env = npmEnv
     ) => {
       failureStage = stage;
       failureExitCode = undefined;

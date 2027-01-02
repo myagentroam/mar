@@ -82,7 +82,7 @@ export async function ready(configure?: (app: ServerApplication) => void) {
   configure?.(app);
   const warnings = vi.spyOn(app.log, 'warn');
   await app.ready();
-  expect(mysql.createMysqlPool).toHaveBeenCalledTimes(2);
+  expect(mysql.createMysqlPool).toHaveBeenCalledTimes(3);
   expect(sessionRoutes).toHaveBeenCalledOnce();
   const control = sessionRoutes.mock.calls[0]![0].nodeControl as unknown as {
     close(): void;

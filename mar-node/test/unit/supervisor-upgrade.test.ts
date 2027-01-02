@@ -135,11 +135,82 @@ describe('Supervisor upgrade recovery', () => {
     }
   );
 
+  it('rejects an upgrade registry replaced before or after acknowledgement', async () => {
+    const handoff = {
+      attemptId: '11111111-1111-4111-8111-111111111111',
+      targetVersion: '1.2.3',
+      credential: 'x'.repeat(43),
+      npmRegistry: 'https://approved.example/'
+    };
+    let registry = 'https://other.example/';
+    mocks.readFile.mockImplementation(async (path: string) => {
+      if (path.endsWith('upgrade-request.json'))
+        return JSON.stringify({
+          schemaVersion: 1,
+          attemptId: handoff.attemptId,
+          targetVersion: handoff.targetVersion,
+          npmRegistry: registry
+        });
+      throw new Error('missing active entrypoint');
+    });
+    mocks.child
+      .mockReset()
+      .mockImplementationOnce(async (_entry, _config, accept, accepted) => {
+        expect(await accept(handoff)).toBe(false);
+        registry = handoff.npmRegistry;
+        expect(await accept(handoff)).toBe(true);
+        accepted(handoff);
+        registry = 'https://other.example/';
+        return { code: 75, signalled: false, handoff };
+      })
+      .mockResolvedValueOnce({ code: 0, signalled: false });
+    await superviseNode('/test/config.json', '/old/main.js');
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(mocks.finish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        result: 'FAILED',
+        failure: expect.objectContaining({ code: 'NODE_UPGRADE_REQUEST_INVALID' })
+      })
+    );
+    expect(mocks.child.mock.calls[1]?.[0]).toBe('/old/main.js');
+  });
+
+  it('replaces inherited case variants only for npm upgrade processes', async () => {
+    vi.stubEnv('NPM_CONFIG_REGISTRY', 'https://old.example/');
+    vi.stubEnv('NPM_CONFIG_@MYAGENTROAM:REGISTRY', 'https://old.example/');
+    try {
+      mocks.readFile.mockImplementation(async (path: string) => {
+        if (path.endsWith('upgrade-request.json'))
+          return JSON.stringify({
+            schemaVersion: 1,
+            targetVersion: '1.2.3',
+            npmRegistry: 'https://mirror.example/'
+          });
+        throw new Error('missing active entrypoint');
+      });
+      await superviseNode('/test/config.json', '/bootstrap/main.js');
+      const env = mocks.spawn.mock.calls[0]![2].env;
+      expect(env.npm_config_registry).toBe('https://mirror.example/');
+      expect(env['npm_config_@myagentroam:registry']).toBe('https://mirror.example/');
+      expect(env.NPM_CONFIG_REGISTRY).toBeUndefined();
+      expect(env['NPM_CONFIG_@MYAGENTROAM:REGISTRY']).toBeUndefined();
+      expect(process.env.NPM_CONFIG_REGISTRY).toBe('https://old.example/');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('upgrades from a repaired Windows bootstrap without resolving npm.cmd on PATH', async () => {
     const previous = resolve(
       '/test/node-versions/0.20.9/local-11111111-1111-4111-8111-111111111111/node_modules/@myagentroam/node/dist/main.js'
     );
-    mocks.readFile.mockResolvedValueOnce(previous);
+    mocks.readFile.mockResolvedValueOnce(previous).mockResolvedValueOnce(
+      JSON.stringify({
+        schemaVersion: 1,
+        targetVersion: '1.2.3',
+        npmRegistry: 'https://mirror.example/mar/'
+      })
+    );
     const exe = 'C:\\Program Files\\MAR\\runtime\\node.exe';
     const cli = 'C:\\Program Files\\MAR\\runtime\\node_modules\\npm\\bin\\npm-cli.js';
     const original = Object.getOwnPropertyDescriptors(process);
@@ -155,6 +226,8 @@ describe('Supervisor upgrade recovery', () => {
         const [command, args, options] = mocks.spawn.mock.calls[index]!;
         expect(command).toBe(exe);
         expect(args.slice(0, 2)).toEqual([cli, action]);
+        expect(options.env.npm_config_registry).toBe('https://mirror.example/mar/');
+        expect(options.env['npm_config_@myagentroam:registry']).toBe('https://mirror.example/mar/');
         expect(options.env.PATH).toMatch(/^C:\\Program Files\\MAR\\runtime;/u);
       }
       expect(mocks.child.mock.calls[1]?.[0]).toContain('1.2.3');

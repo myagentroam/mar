@@ -1,6 +1,6 @@
 ---
 title: Install and Register a Node
-lastUpdated: 2026-12-25
+lastUpdated: 2027-01-02
 ---
 
 # Install and Register a Node
@@ -54,6 +54,8 @@ For example, on Linux create a private JSON file, replacing every placeholder wi
 On Windows or macOS, use absolute paths appropriate to that service account; see the platform guides below. After registration, Node writes its ID and credential back to the configuration; the used `registrationToken` can be removed. When upgrading a configuration using the old `databasePath`, replace it with the containing `dataDirectory` and confirm the database is named `node-runtime.sqlite`; Node rejects the old field and does not move the data automatically.
 
 Supervisor stores versioned installations in the service account's writable Node data directory without sudo or UAC. For initial setup, change the platform service entry to `mar-node supervise`. Manual push upgrades require confirmation; idle auto-upgrades follow their configured setting. The target is the highest published stable npm version that meets the business baseline and does not exceed the current Server version, and the selected exact version is sent to Supervisor. See [Upgrade MyAgentRoam](upgrade.md).
+
+For remote upgrades, the service account must be able to run `node` and `npm` non-interactively and access the [Node upgrade npm registry](upgrade.md#choose-a-registry-for-node-upgrades).
 
 ## Verify the installation
 

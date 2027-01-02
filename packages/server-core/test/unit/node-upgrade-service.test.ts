@@ -46,7 +46,7 @@ describe('Node controlled upgrade version checks', () => {
       targetVersion: '0.19.1'
     });
     expect(lookup).toHaveBeenCalledTimes(1);
-    expect(lookup).toHaveBeenCalledWith('@myagentroam/node');
+    expect(lookup).toHaveBeenCalledWith('@myagentroam/node', 'https://registry.npmjs.org/');
   });
 
   it('selects the highest published stable version below Server when its exact version is unpublished', async () => {
@@ -60,7 +60,7 @@ describe('Node controlled upgrade version checks', () => {
       state: 'CURRENT',
       targetVersion: '0.19.1'
     });
-    expect(lookup.mock.calls).toEqual([['@myagentroam/node']]);
+    expect(lookup.mock.calls).toEqual([['@myagentroam/node', 'https://registry.npmjs.org/']]);
   });
 
   it('does not query npm when the Server version is invalid', async () => {
@@ -107,7 +107,7 @@ describe('Node controlled upgrade version checks', () => {
       state: 'PACKAGE_UNAVAILABLE',
       targetVersion: '0.19.1'
     });
-    expect(lookup).toHaveBeenCalledWith('@myagentroam/node');
+    expect(lookup).toHaveBeenCalledWith('@myagentroam/node', 'https://registry.npmjs.org/');
   });
 
   it.each([undefined, [], ['0.19.2-beta.1'], ['invalid']])(
@@ -206,4 +206,33 @@ describe('Node controlled upgrade version checks', () => {
     });
     expect(lookup).toHaveBeenCalledTimes(2);
   });
+});
+
+it('pins a registry per lookup and isolates late results after a registry change', async () => {
+  let release!: (versions: string[]) => void;
+  const lookup = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise<string[]>((resolve) => {
+          release = resolve;
+        })
+    )
+    .mockResolvedValue(['0.20.0']);
+  const service = new NodeUpgradeService('0.21.0', lookup);
+  const first = service.availability('0.17.0', true, true);
+  service.setRegistry('https://mirror.example/');
+  expect(await service.availability('0.17.0', true, true)).toEqual({
+    state: 'AVAILABLE',
+    targetVersion: '0.20.0',
+    npmRegistry: 'https://mirror.example/'
+  });
+  release(['0.21.0']);
+  expect(await first).toMatchObject({ npmRegistry: 'https://registry.npmjs.org/' });
+  expect(await service.availability('0.17.0', true)).toEqual({
+    state: 'AVAILABLE',
+    targetVersion: '0.20.0'
+  });
+  expect(lookup).toHaveBeenLastCalledWith('@myagentroam/node', 'https://mirror.example/');
+  expect(lookup).toHaveBeenCalledTimes(2);
 });

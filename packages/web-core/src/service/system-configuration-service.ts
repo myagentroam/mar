@@ -1,3 +1,4 @@
+import { normalizeNodeUpgradeRegistry } from '@myagentroam/protocol';
 import { ref } from 'vue';
 
 export type SystemSettingsSnapshot = Readonly<Record<string, number | boolean | string>>;
@@ -9,6 +10,7 @@ export type SystemSettingDefinition = {
   readonly descriptionKey: string;
 } & (
   | { readonly type: 'boolean'; readonly initialValue: boolean }
+  | { readonly type: 'registry'; readonly initialValue: string }
   | { readonly type: 'origin'; readonly initialValue: string; readonly placeholderKey: string }
   | { readonly type: 'json'; readonly initialValue: string; readonly placeholderKey: string }
   | {
@@ -131,6 +133,7 @@ export function createSystemConfigurationService(
         return false;
       }
     }
+    if (setting.type === 'registry') return normalizeNodeUpgradeRegistry(value) !== undefined;
     if (setting.type === 'origin') {
       if (value === '') return true;
       if (typeof value !== 'string' || value.length > 253) return false;
@@ -155,9 +158,11 @@ export function createSystemConfigurationService(
       setting === undefined ||
       editingKey.value !== key ||
       savingKey.value !== null ||
-      !(setting.type === 'origin' || setting.type === 'json'
-        ? typeof value === 'string' && value.length <= (setting.type === 'json' ? 4096 : 253)
-        : validValue(setting, value))
+      !(setting.type === 'registry'
+        ? typeof value === 'string'
+        : setting.type === 'origin' || setting.type === 'json'
+          ? typeof value === 'string' && value.length <= (setting.type === 'json' ? 4096 : 253)
+          : validValue(setting, value))
     )
       return;
     drafts.value[setting.field] = value as number | boolean | string;

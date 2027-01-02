@@ -28,7 +28,7 @@ afterEach(teardown);
 
 describe('Server notification dependency close order', () => {
   it.each(['resolve', 'reject'] as const)(
-    'waits for an admitted runtime credential operation to %s before closing either pool',
+    'waits for an admitted runtime credential operation to %s before closing any pool',
     async (outcome) => {
       const { app, pending, control } = await ready();
       const active = gate();
@@ -132,7 +132,7 @@ describe('Server notification dependency close order', () => {
       expect(mysql.events.indexOf('credential-operation-settled')).toBeLessThan(
         mysql.events.indexOf('pool-close')
       );
-      expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(2);
+      expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(3);
       expect(
         socket.send.mock.calls.some(([raw]) => JSON.parse(raw).type === 'credential.response')
       ).toBe(false);
@@ -446,7 +446,9 @@ describe('Server notification dependency close order', () => {
     expect(socket.send.mock.calls.map(([raw]) => JSON.parse(raw))).toContainEqual(
       expect.objectContaining({
         type: 'authenticated',
-        payload: expect.objectContaining({ notificationChannels: { apiVersion: 3, labels: true } })
+        payload: expect.objectContaining({
+          notificationChannels: { apiVersion: 3, labels: true, conversation: true }
+        })
       })
     );
     socket.emit(
@@ -519,17 +521,17 @@ describe('Server notification dependency close order', () => {
     );
   });
 
-  it('releases constructed Node owners and both pools if later assembly fails', async () => {
+  it('releases constructed Node owners and all three pools if later assembly fails', async () => {
     const failure = new Error('MODEL_ASSEMBLY_FAILED');
     vi.spyOn(modelComposition, 'composeServerModels').mockImplementationOnce(() => {
       throw failure;
     });
     await expect(ready()).rejects.toBe(failure);
-    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(2);
+    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(3);
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('retains assembly and cleanup errors while still closing both pools', async () => {
+  it('retains assembly and cleanup errors while still closing all three pools', async () => {
     const failure = new Error('MODEL_ASSEMBLY_FAILED');
     const cleanupFailure = new Error('NODE_CLEANUP_FAILED');
     vi.spyOn(modelComposition, 'composeServerModels').mockImplementationOnce(() => {
@@ -544,7 +546,7 @@ describe('Server notification dependency close order', () => {
     expect(result).toBeInstanceOf(AggregateError);
     expect((result as AggregateError).errors).toEqual([failure, cleanupFailure]);
     expect((result as AggregateError).cause).toBe(failure);
-    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(2);
+    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(3);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -560,7 +562,7 @@ describe('Server notification dependency close order', () => {
     pending.release();
     await expect(closing).rejects.toBe(failure);
     expect(close).toHaveBeenCalledTimes(1);
-    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(2);
+    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(3);
   });
   it('releases constructed resources after database initialization fails', async () => {
     const failure = new Error('INITIALIZE_FAILED');
@@ -573,8 +575,19 @@ describe('Server notification dependency close order', () => {
     ).rejects.toBe(failure);
     expect(app).toBeDefined();
     await app!.shutdown();
-    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(2);
+    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(3);
     expect(vi.getTimerCount()).toBe(0);
+  });
+  it('loads the node upgrade registry only after database initialization', async () => {
+    const { app, pending } = await ready();
+    pending.release();
+    await app.close();
+    const queries = mysql.pools[0]!.execute.mock;
+    const read = queries.calls.findIndex(([, args]) => args?.[0] === 'node-upgrade-registry');
+    expect(read).toBeGreaterThanOrEqual(0);
+    expect(queries.invocationCallOrder[read]!).toBeGreaterThan(
+      vi.mocked(MysqlServerDatabase.prototype.initialize).mock.invocationCallOrder[0]!
+    );
   });
   it('initializes the database before starting model usage maintenance', async () => {
     const cleanup = vi.spyOn(ModelUsageStore.prototype, 'cleanup').mockResolvedValue(undefined);
@@ -596,7 +609,7 @@ describe('Server notification dependency close order', () => {
     const closing = app.shutdown();
     pending.release();
     await expect(closing).rejects.toBe(failure);
-    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(2);
+    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(3);
   });
   it('continues closing Node and database owners after a Node cleanup failure', async () => {
     const { app, pending } = await ready();
@@ -611,7 +624,7 @@ describe('Server notification dependency close order', () => {
     await expect(closing).rejects.toBe(failure);
     expect(terminalClose).toHaveBeenCalledOnce();
     expect(brokerClose).toHaveBeenCalledOnce();
-    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(2);
+    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(3);
   });
   it('drains admitted Node projections before closing their database', async () => {
     const { app, pending, control } = await ready();
@@ -629,7 +642,7 @@ describe('Server notification dependency close order', () => {
     projection.release();
     await work;
     await closing;
-    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(2);
+    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(3);
   });
 
   it.each([
@@ -725,7 +738,7 @@ describe('Server notification dependency close order', () => {
 
     watchPermission.release();
     await closing;
-    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(2);
+    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(3);
     expect(mysql.events.indexOf('watch-authorization-settled')).toBeLessThan(
       mysql.events.indexOf('pool-close')
     );
@@ -733,7 +746,7 @@ describe('Server notification dependency close order', () => {
     expect(browser.sent.filter((frame) => frame.type === 'watch.event')).toEqual([]);
   });
   it.each(['close', 'shutdown'] as const)(
-    '%s stops tasks and drains an in-flight Push before closing either pool',
+    '%s stops tasks and drains an in-flight Push before closing any pool',
     async (entry) => {
       const { app, pending, transport, warnings, dispatcher } = await ready();
       let closed = false;
@@ -755,12 +768,13 @@ describe('Server notification dependency close order', () => {
         'transport-settle',
         'expire-sql',
         'pool-close',
+        'pool-close',
         'pool-close'
       ]);
       expect(warnings).not.toHaveBeenCalled();
       expect(transport).toHaveBeenCalledOnce();
       await app[entry]();
-      expect(mysql.pools.map((pool) => pool.end.mock.calls.length)).toEqual([1, 1]);
+      expect(mysql.pools.map((pool) => pool.end.mock.calls.length)).toEqual([1, 1, 1]);
     }
   );
 

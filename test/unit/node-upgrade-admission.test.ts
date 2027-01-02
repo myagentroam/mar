@@ -652,10 +652,17 @@ describe('Node connection capability and upgrade admission', () => {
       const releaseUndispatched = vi.fn();
       const markAccepted = vi.fn(async () => {});
       const availabilityGate = Promise.withResolvers<void>();
-      const availability = vi.fn(async (_version: string) => {
-        await availabilityGate.promise;
-        return { state: 'AVAILABLE' as const, targetVersion };
-      });
+      const npmRegistry = 'https://mirror.example/npm/';
+      const availability = vi.fn(
+        async (_version: string, _supervised?: boolean, registrySupported?: boolean) => {
+          await availabilityGate.promise;
+          return {
+            state: 'AVAILABLE' as const,
+            targetVersion,
+            ...(registrySupported ? { npmRegistry } : {})
+          };
+        }
+      );
       const scheduler = new NodeIdleUpgradeScheduler({
         sleep: async () => {},
         policyEnabled: async () => true,
@@ -701,14 +708,18 @@ describe('Node connection capability and upgrade admission', () => {
         };
         socket.receive('capabilities', capabilities);
         if (replace) {
-          await vi.waitFor(() => expect(availability).toHaveBeenCalledWith('0.11.37', true));
+          await vi.waitFor(() => expect(availability).toHaveBeenCalledWith('0.11.37', true, false));
           control.attach(current.websocket);
           current.receive('authenticate', {
             nodeId: identity.nodeId,
             credential: identity.credential
           });
           await vi.waitFor(() => expect(current.send).toHaveBeenCalled());
-          current.receive('capabilities', { ...capabilities, nodeAppVersion: '0.11.38' });
+          current.receive('capabilities', {
+            ...capabilities,
+            nodeAppVersion: '0.11.38',
+            metadata: { ...capabilities.metadata, upgradeRegistry: true }
+          });
           await vi.waitFor(() => expect(consider).toHaveBeenCalledTimes(2));
         }
         availabilityGate.resolve();
@@ -722,14 +733,19 @@ describe('Node connection capability and upgrade admission', () => {
         await vi.waitFor(() => expect(findUpgrade(current)).toBeDefined());
         if (replace) {
           expect(findUpgrade(socket)).toBeUndefined();
-          expect(availability).toHaveBeenNthCalledWith(2, '0.11.38', true);
+          expect(availability).toHaveBeenNthCalledWith(2, '0.11.38', true, true);
           expect(releaseUndispatched).toHaveBeenCalledExactlyOnceWith(
             identity.nodeId,
             retiredAttemptId
           );
         } else expect(releaseUndispatched).not.toHaveBeenCalled();
         const request = findUpgrade(current);
-        expect(request.payload.data).toMatchObject({ attemptId, targetVersion, idleOnly: true });
+        expect(request.payload.data).toEqual({
+          attemptId,
+          targetVersion,
+          idleOnly: true,
+          ...(replace ? { npmRegistry } : {})
+        });
         const execute = vi.fn(async () => ({ status: 'ACCEPTED' }));
         const node = new NodeRequestService({
           nodeId: () => identity.nodeId,

@@ -15,6 +15,7 @@ export interface NodeIdleUpgradePolicyNode<Connection extends object> {
   readonly nodeAppVersion: string;
   readonly supervisedUpgrade: boolean;
   /** Fresh capability of this authenticated connection; never the stored metadata. */
+  readonly registrySupported?: boolean;
   readonly idleOnlySupported: boolean;
   readonly progressSupported: boolean;
   readonly legacyProcessId?: string | undefined;
@@ -42,7 +43,11 @@ export interface NodeIdleUpgradeSchedulerOptions<Connection extends object> {
   ) => Promise<NodeIdleUpgradePolicyNode<Connection> | undefined>;
   readonly dispatch: (
     nodeId: string,
-    data: { readonly targetVersion: string; readonly attemptId: string },
+    data: {
+      readonly targetVersion: string;
+      readonly attemptId: string;
+      readonly npmRegistry?: string;
+    },
     expectedConnection: Connection
   ) => Promise<unknown>;
   readonly sleep?: (ms: number) => Promise<void>;
@@ -142,7 +147,8 @@ export class NodeIdleUpgradeScheduler<Connection extends object> {
         return;
       const availability = await this.options.upgrades.availability(
         node.nodeAppVersion,
-        node.supervisedUpgrade
+        node.supervisedUpgrade,
+        node.registrySupported === true
       );
       // Stop closes new reservations; a reservation already in flight is released below.
       if (availability.state !== 'AVAILABLE' || this.stopped) return;
@@ -180,7 +186,11 @@ export class NodeIdleUpgradeScheduler<Connection extends object> {
       try {
         result = await this.options.dispatch(
           nodeId,
-          { targetVersion: availability.targetVersion, attemptId: attempt.attemptId },
+          {
+            targetVersion: availability.targetVersion,
+            attemptId: attempt.attemptId,
+            ...(availability.npmRegistry ? { npmRegistry: availability.npmRegistry } : {})
+          },
           node.connection
         );
       } catch (error) {

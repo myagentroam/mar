@@ -19,7 +19,10 @@ test('admin toggles the deployment-wide idle auto-upgrade switch', async ({ page
 
   const row = page
     .locator('.mar-management-page .mar-ui-table tbody tr')
-    .filter({ hasText: 'Idle auto-upgrade' });
+    .filter({ has: page.getByRole('cell', { name: 'Idle auto-upgrade', exact: true }) });
+  await expect(
+    page.getByRole('row').filter({ hasText: 'Node upgrade npm registry' })
+  ).toContainText('https://registry.npmjs.org/');
   await expect(row).toContainText('When enabled, nodes restart and upgrade when idle.');
   await row.getByRole('button', { name: 'Edit' }).click();
   await expect(row.getByRole('switch')).not.toBeChecked();
@@ -39,7 +42,9 @@ test('shows the short Chinese idle auto-upgrade description', async ({ page }) =
     .poll(() => page.evaluate(() => window.managementPageFixture.calls()))
     .toContain('/api/system-settings');
   await page.evaluate(() => window.managementPageFixture.settlePath('/api/system-settings', true));
-  const row = page.getByRole('row').filter({ hasText: '空闲自动升级' });
+  const row = page
+    .getByRole('row')
+    .filter({ has: page.getByRole('cell', { name: '空闲自动升级', exact: true }) });
   await expect(
     row.getByRole('cell', { name: '开启后，节点会在空闲时重启并升级。', exact: true })
   ).toBeVisible();
@@ -104,7 +109,7 @@ test('node management forwards the admin idle-upgrade context into the details d
   await expect.poll(calls).toEqual([expect.stringMatching(/^\/api\/resources\?/u)]);
   await page.evaluate(() => window.managementPageFixture.settle(0, true));
   const panel = page.locator('.resource-management-panel');
-  await panel.locator('tbody tr.mar-ui-table__row').first().click();
+  await panel.getByRole('button', { name: 'Node 0', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Node Details' });
   await expect(dialog.getByRole('tab', { name: 'Upgrade History' })).toBeVisible();
   await expect(dialog).not.toContainText('Deployment switch');
@@ -121,4 +126,58 @@ test('node management forwards the admin idle-upgrade context into the details d
   // A successful write updates the open dialog even without another list response.
   await expect(preference).not.toBeChecked();
   expect((await calls()).filter((path) => path.startsWith('/api/resources?'))).toHaveLength(1);
+});
+
+test('admin validates, saves and restores the upgrade npm registry independently', async ({
+  page
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await page.goto(`${fixture.url}management-page.html?area=idle-upgrade&locale=zh-CN`);
+  const settle = async (path: string) => {
+    await expect
+      .poll(() => page.evaluate(() => window.managementPageFixture.calls()))
+      .toContain(path);
+    await page.evaluate((p) => window.managementPageFixture.settlePath(p, true), path);
+  };
+  await settle('/api/system-settings');
+  const row = page.getByRole('row').filter({ hasText: '节点升级 npm 源' });
+  const official = 'https://registry.npmjs.org/';
+  await expect(row).toContainText(official);
+  await page.screenshot({ path: testInfo.outputPath('registry.png') });
+  const edit = row.getByRole('button', { name: '编辑' });
+  const save = row.getByRole('button', { name: '保存' });
+  const field = row.getByRole('textbox', { name: '节点升级 npm 源' });
+  await edit.click();
+  await field.fill('http://mirror.example/');
+  await save.click();
+  await expect(row).toContainText('HTTPS');
+  await field.fill('https://mirror.example/npm/');
+  await expect(row).not.toContainText('HTTPS');
+  await page.screenshot({ path: testInfo.outputPath('registry-edit.png') });
+  await save.click();
+  const path = '/api/system-settings/node-upgrade-registry';
+  await settle(path);
+  await expect(row).toContainText('https://mirror.example/npm/');
+  await edit.click();
+  await row.getByRole('button', { name: '恢复默认' }).click();
+  await expect(field).toHaveValue(official);
+  await save.click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          window.managementPageFixture
+            .calls()
+            .filter((p) => p === '/api/system-settings/node-upgrade-registry').length
+      )
+    )
+    .toBe(2);
+  await page.evaluate(() => window.managementPageFixture.settle(2, true));
+  await expect(row).toContainText(official);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await edit.click();
+  await expect(field).toBeVisible();
+  await field.fill('https://mirror.example/');
+  await row.getByRole('button', { name: '取消' }).click();
+  await expect(row).toContainText(official);
 });

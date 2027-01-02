@@ -123,7 +123,8 @@ export async function runSupervisor(
         const matches =
           request['schemaVersion'] === 1 &&
           request['attemptId'] === handoff.attemptId &&
-          request['targetVersion'] === handoff.targetVersion;
+          request['targetVersion'] === handoff.targetVersion &&
+          request['npmRegistry'] === handoff.npmRegistry;
         if (matches)
           reportingIdentity = { serverUrl: currentConfig.serverUrl, nodeId: currentConfig.nodeId };
         return matches;

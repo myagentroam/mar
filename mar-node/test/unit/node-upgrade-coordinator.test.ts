@@ -7,6 +7,7 @@ import { NodeUpgradeCoordinator } from '../../src/service/node-upgrade-coordinat
 const temporaryDirectories: string[] = [];
 afterEach(async () => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   await Promise.all(
     temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true, force: true }))
   );
@@ -46,7 +47,12 @@ describe('Node upgrade drain coordinator', () => {
       ready,
       () => 123
     );
-    expect(coordinator.request({ targetVersion: '0.1.7' })).toEqual({
+    const npmRegistry = 'https://mirror.example/npm/';
+    vi.stubEnv('MAR_NODE_UPGRADE_REGISTRY_SUPPORTED', '1');
+    expect(() =>
+      coordinator.request({ targetVersion: '0.1.7', npmRegistry: 'http://mirror.example' })
+    ).toThrow('NODE_UPGRADE_REQUEST_INVALID');
+    expect(coordinator.request({ targetVersion: '0.1.7', npmRegistry })).toEqual({
       status: 'ACCEPTED',
       targetVersion: '0.1.7',
       activeRunCount: 1
@@ -63,6 +69,7 @@ describe('Node upgrade drain coordinator', () => {
     expect(JSON.parse(await readFile(requestPath, 'utf8'))).toEqual({
       schemaVersion: 1,
       targetVersion: '0.1.7',
+      npmRegistry,
       createdAt: 123
     });
     expect(statuses).toEqual(['WAITING_FOR_RUNS', 'READY_TO_RESTART']);
@@ -89,12 +96,14 @@ describe('Node upgrade drain coordinator', () => {
       Date.now,
       prepare
     );
-    coordinator.request({ targetVersion: '0.1.7', attemptId });
+    vi.stubEnv('MAR_NODE_UPGRADE_REGISTRY_SUPPORTED', '1');
+    const npmRegistry = 'https://mirror.example/';
+    coordinator.request({ targetVersion: '0.1.7', attemptId, npmRegistry });
     await vi.waitFor(() => expect(coordinator.snapshot().errorCode).toBe(code));
     expect(coordinator.snapshot().state).toBe(state);
     expect(coordinator.blocks('terminal.open')).toBe(retained);
     expect(ready).not.toHaveBeenCalled();
-    expect(prepare).toHaveBeenCalledOnce();
+    expect(prepare).toHaveBeenCalledExactlyOnceWith(attemptId, '0.1.7', npmRegistry);
     if (retained) expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({ attemptId });
     else await expect(readFile(path, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
   });

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { DEFAULT_NODE_UPGRADE_REGISTRY } from '@myagentroam/protocol';
 import CorePage from '@myagentroam/web-core/SystemConfigurationPage.vue';
 import type { SystemSettingDefinition } from '@myagentroam/web-core/system-configuration';
 defineProps<{
@@ -26,6 +27,15 @@ const settings: readonly SystemSettingDefinition[] = [
     nameKey: 'generated.systemConfigurationPage.nodeIdleUpgrade',
     descriptionKey: 'generated.systemConfigurationPage.nodeIdleUpgradeDescription',
     type: 'boolean'
+  },
+  {
+    key: 'node-upgrade-registry',
+    field: 'nodeUpgradeRegistry',
+    payloadField: 'registry',
+    initialValue: DEFAULT_NODE_UPGRADE_REGISTRY,
+    nameKey: 'generated.systemConfigurationPage.nodeUpgradeRegistry',
+    descriptionKey: 'generated.systemConfigurationPage.nodeUpgradeRegistryDescription',
+    type: 'registry'
   }
 ];
 </script>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nodeCapabilitiesSchema } from '../../src/index.js';
+import { nodeCapabilitiesSchema, normalizeNodeUpgradeRegistry } from '../../src/index.js';
 
 const capabilities = {
   platform: 'linux',
@@ -75,4 +75,26 @@ describe('idle-only upgrade negotiation', () => {
         }).success
       ).toBe(false);
   });
+});
+
+it('negotiates the npm registry independently and rejects invalid values', () => {
+  const parse = (value: unknown) =>
+    nodeCapabilitiesSchema.parse({
+      ...capabilities,
+      metadata: { upgradeRegistry: value, future: true }
+    }).metadata;
+  expect(parse(true)).toEqual({ upgradeRegistry: true });
+  expect(() => parse('true')).toThrow();
+  expect(normalizeNodeUpgradeRegistry('https://mirror.example/npm')).toBe(
+    'https://mirror.example/npm/'
+  );
+  for (const bad of [
+    'http://mirror.example',
+    'https://user:pass@mirror.example',
+    'https://a/?token=x',
+    'https://a/#x',
+    'https://a/ x',
+    null
+  ])
+    expect(normalizeNodeUpgradeRegistry(bad)).toBeUndefined();
 });

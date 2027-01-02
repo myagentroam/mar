@@ -421,7 +421,11 @@ export class NodeRequestBroker {
    */
   requestNodeIdleUpgrade(
     nodeId: string,
-    data: { readonly targetVersion: string; readonly attemptId: string },
+    data: {
+      readonly targetVersion: string;
+      readonly attemptId: string;
+      readonly npmRegistry?: string;
+    },
     expectedSocket: WebSocket
   ): Promise<unknown> {
     const operation = 'node.upgrade.request';

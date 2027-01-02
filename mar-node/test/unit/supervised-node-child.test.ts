@@ -167,6 +167,7 @@ describe('Supervisor child exit deadline', () => {
       id: 'id',
       attemptId: 'a',
       targetVersion: '1.2.3',
+      npmRegistry: 'https://mirror.example/npm/',
       credential: 'private'
     };
     child.emit('message', request);
@@ -176,7 +177,10 @@ describe('Supervisor child exit deadline', () => {
     await vi.advanceTimersByTimeAsync(25_000);
     expect(mocks.terminate).toHaveBeenCalledOnce();
     child.emit('exit', null);
-    expect(await result).toMatchObject({ forced: true, handoff: { attemptId: 'a' } });
+    expect(await result).toMatchObject({
+      forced: true,
+      handoff: { attemptId: 'a', npmRegistry: request.npmRegistry }
+    });
   });
 
   it('does not treat a failed reclamation as an exited child', async () => {

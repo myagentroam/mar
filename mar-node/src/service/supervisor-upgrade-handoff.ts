@@ -1,3 +1,4 @@
+import type { SupervisorHandoff } from './supervised-node-child.js';
 import { randomUUID } from 'node:crypto';
 
 interface IpcProcess {
@@ -52,11 +53,7 @@ export class SupervisorUpgradeHandoff {
     }
   }
 
-  async handoff(input: {
-    attemptId: string;
-    targetVersion: string;
-    credential: string;
-  }): Promise<void> {
+  async handoff(input: SupervisorHandoff): Promise<void> {
     if (!this.supported || !this.parent.connected || this.parent.send === undefined)
       throw new Error('NODE_UPGRADE_HANDOFF_UNAVAILABLE');
     if (this.uncertain) throw new Error('NODE_UPGRADE_HANDOFF_UNCERTAIN');

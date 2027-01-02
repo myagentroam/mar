@@ -1,3 +1,4 @@
+import { normalizeNodeUpgradeRegistry } from '@myagentroam/protocol';
 import { nodeLog } from '../operational.js';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
@@ -17,6 +18,7 @@ type LegacyStartup = NonNullable<NonNullable<NodeCapabilities['metadata']>['lega
 export class NodeUpgradeCoordinator {
   private status: NodeUpgradeStatus = { state: 'IDLE', updatedAt: Date.now() };
   private timer: NodeJS.Timeout | undefined;
+  private npmRegistry: string | undefined;
   private attemptId: string | undefined;
   private recovery: NodeUpgradeResult | undefined;
   private installer: NodeJS.Timeout | 'unknown' | undefined;
@@ -29,7 +31,11 @@ export class NodeUpgradeCoordinator {
     private readonly onStatus: (status: NodeUpgradeStatus) => void,
     private readonly onReady: () => void,
     private readonly now: () => number = Date.now,
-    private readonly prepareHandoff?: (attemptId: string, targetVersion: string) => Promise<void>,
+    private readonly prepareHandoff?: (
+      attemptId: string,
+      targetVersion: string,
+      npmRegistry?: string
+    ) => Promise<void>,
     /** Other native work owners, independent of the active Run count above. */
     private readonly otherWorkIdle?: () => boolean,
     private readonly authorizeLegacyHandoff?: (attemptId: string) => Promise<void>
@@ -242,6 +248,12 @@ export class NodeUpgradeCoordinator {
     const targetVersion = input.targetVersion;
     if (typeof targetVersion !== 'string' || !STABLE_VERSION.test(targetVersion))
       throw new Error('NODE_UPGRADE_VERSION_INVALID');
+    const npmRegistry = normalizeNodeUpgradeRegistry(input.npmRegistry);
+    if (
+      input.npmRegistry !== undefined &&
+      (!npmRegistry || process.env['MAR_NODE_UPGRADE_REGISTRY_SUPPORTED'] !== '1')
+    )
+      throw new Error('NODE_UPGRADE_REQUEST_INVALID');
     const idleOnly = input.idleOnly === true;
     const attemptId = input.attemptId;
     if (
@@ -268,6 +280,7 @@ export class NodeUpgradeCoordinator {
     if (idleOnly && (activeRunCount > 0 || !this.otherWorkIdle!()))
       throw new Error('NODE_UPGRADE_BUSY');
     this.recovery = undefined;
+    this.npmRegistry = npmRegistry;
     this.attemptId = attemptId as string | undefined;
     this.update({
       state: 'WAITING_FOR_RUNS',
@@ -363,12 +376,14 @@ export class NodeUpgradeCoordinator {
       this.completedLegacyUpgrade = undefined;
       await writeUpgradeFile(path, {
         schemaVersion: 1,
+        ...(this.npmRegistry ? { npmRegistry: this.npmRegistry } : {}),
         targetVersion,
         createdAt,
         ...(attemptId === undefined || legacy ? {} : { attemptId })
       });
       failureCode = 'NODE_UPGRADE_HANDOFF_UNAVAILABLE';
-      if (!legacy && attemptId !== undefined) await this.prepareHandoff!(attemptId, targetVersion);
+      if (!legacy && attemptId !== undefined)
+        await this.prepareHandoff!(attemptId, targetVersion, this.npmRegistry);
       this.onReady();
     } catch (error) {
       if (error instanceof Error && error.message === 'NODE_UPGRADE_HANDOFF_UNCERTAIN') {
@@ -533,6 +548,9 @@ export function upgradeMetadata(
   else delete next.upgradeRecovery;
   if (supervisedHandoffAvailable) next.upgradeProgress = { apiVersion: 1 };
   else delete next.upgradeProgress;
+  if (next.supervisedUpgrade && process.env['MAR_NODE_UPGRADE_REGISTRY_SUPPORTED'] === '1')
+    next.upgradeRegistry = true;
+  else delete next.upgradeRegistry;
   if (idleOnlyAvailable) next.idleOnlyUpgrade = true;
   else delete next.idleOnlyUpgrade;
   if (legacyResult !== undefined) next.legacyUpgradeResult = legacyResult;

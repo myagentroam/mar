@@ -779,11 +779,12 @@ export class NodeConnector {
       Date.now,
       options.supervisorUpgradeHandoff === undefined
         ? undefined
-        : async (attemptId, targetVersion) => {
+        : async (attemptId, targetVersion, npmRegistry) => {
             const credential = await this.upgradeCredentials.request(attemptId);
             await options.supervisorUpgradeHandoff!.handoff({
               attemptId,
               targetVersion,
+              ...(npmRegistry ? { npmRegistry } : {}),
               credential
             });
           },

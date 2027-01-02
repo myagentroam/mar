@@ -74,7 +74,10 @@ import { registerResourceGrantRoutes } from '../route/resource-grant-routes.js';
 import { OAuthService } from '../oauth/oauth-service.js';
 import { registerOAuthRoutes } from '../route/oauth-routes.js';
 import { AuditService } from '../audit/audit-service.js';
-import { NodeUpgradeService } from '@myagentroam/server-core/node-upgrade-service';
+import {
+  NodeUpgradeService,
+  NodeUpgradeRegistry
+} from '@myagentroam/server-core/node-upgrade-service';
 import { registerAuditRoutes } from '../route/audit-routes.js';
 import { registerSkillSourceRoutes } from '../route/skill-source-routes.js';
 import { registerSkillFavoriteRoutes } from '../route/skill-favorite-routes.js';
@@ -230,7 +233,13 @@ export async function composeServerApplication(
   let constructedNotifications: ReturnType<typeof composeServerNotifications> | undefined;
   let constructedIdleUpgradeScheduler: NodeIdleUpgradeScheduler<WebSocket> | undefined;
   try {
-    const nodeUpgrades = options.nodeUpgrades ?? new NodeUpgradeService(serverVersion);
+    const upgrades = new NodeUpgradeService(serverVersion);
+    const nodeUpgradeRegistry = new NodeUpgradeRegistry(
+      database,
+      (registry) => upgrades.setRegistry(registry),
+      now
+    );
+    const nodeUpgrades = options.nodeUpgrades ?? upgrades;
     const {
       product,
       licenses,
@@ -781,6 +790,8 @@ export async function composeServerApplication(
         await database.initialize((password) =>
           deliverInitialAdminPassword(dataDirectory, password)
         );
+        // The settings table exists only after schema initialization, including on first boot.
+        upgrades.setRegistry(await nodeUpgradeRegistry.read());
         await status?.start().catch(() => app.log.warn({ event: 'system.status.unavailable' }));
         await automationScheduler.start();
         automationSessionPins.changed();
@@ -1462,6 +1473,7 @@ export async function composeServerApplication(
         webPush: webPushConfiguration,
         htmlPreviewOrigin,
         nodeIdleUpgrade: nodeIdleUpgradeConfiguration,
+        nodeUpgradeRegistry,
         publicOrigin
       });
       registerMailRoutes({

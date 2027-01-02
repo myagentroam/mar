@@ -11,7 +11,7 @@ import {
 } from '../../src/node-upgrade-progress.js';
 
 describe('Node upgrade reporting endpoint', () => {
-  it.each(['rejected', 'timeout', 'busy'] as const)(
+  it.each(['rejected', 'timeout', 'busy', 'reconnected'] as const)(
     'projects and records a manual upgrade with a %s receipt accurately',
     async (outcome) => {
       let record: StoredNodeUpgrade | null = null;
@@ -55,6 +55,7 @@ describe('Node upgrade reporting endpoint', () => {
               'transport'
             );
       const requestNode = vi.fn().mockRejectedValue(failure);
+      let registrySupported = true;
       const app = Fastify();
       registerNodeUpgradeRoutes({
         app,
@@ -79,10 +80,22 @@ describe('Node upgrade reporting endpoint', () => {
             }
           ],
           requestNode,
-          nodeCapabilities: () => ({ metadata: { upgradeProgress: { apiVersion: 1 } } })
+          nodeCapabilities: () => ({
+            metadata: {
+              ...(registrySupported ? { upgradeRegistry: true } : {}),
+              upgradeProgress: { apiVersion: 1 }
+            }
+          })
         } as never,
         nodeUpgrades: {
-          availability: async () => ({ state: 'AVAILABLE', targetVersion: '1.2.3' })
+          availability: async (_version, _supervised, supported) => {
+            if (outcome === 'reconnected') registrySupported = false;
+            return {
+              state: 'AVAILABLE',
+              targetVersion: '1.2.3',
+              ...(supported ? { npmRegistry: 'https://mirror.example/' } : {})
+            };
+          }
         },
         publicOrigin: undefined,
         authorize: async () => undefined,
@@ -92,7 +105,7 @@ describe('Node upgrade reporting endpoint', () => {
         const input = {
           method: 'POST' as const,
           url: '/api/nodes/node/upgrade',
-          payload: { targetVersion: '1.2.3' },
+          payload: { targetVersion: '1.2.3', npmRegistry: 'https://ignored.example/' },
           headers: { cookie: 'mar_user_session=session', 'x-csrf-token': 'csrf' }
         };
         for (const payload of [{}, { targetVersion: '1.2.2' }]) {
@@ -102,7 +115,19 @@ describe('Node upgrade reporting endpoint', () => {
           expect(requestNode).not.toHaveBeenCalled();
           expect(record).toBeNull();
         }
-        expect((await app.inject(input)).statusCode).toBe(409);
+        registrySupported = true;
+        const response = await app.inject(input);
+        expect(response.statusCode).toBe(409);
+        if (outcome === 'reconnected') {
+          expect(requestNode).not.toHaveBeenCalled();
+          expect(response.json().error.code).toBe('NODE_UPGRADE_TARGET_CHANGED');
+          expect(history.size).toBe(0);
+          expect(await progress.snapshot('node')).toBeNull();
+          return;
+        }
+        expect(requestNode.mock.calls[0]?.[2]).toMatchObject({
+          npmRegistry: 'https://mirror.example/'
+        });
         const snapshot = await progress.snapshot('node');
         expect(snapshot?.state).toBe(
           outcome === 'rejected' ? 'FAILED' : outcome === 'timeout' ? 'WAITING_FOR_RUNS' : undefined

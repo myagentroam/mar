@@ -37,7 +37,11 @@ function pool() {
       }
       if (sql.includes('SELECT 1 FROM workbench_notifications'))
         return [notification?.kind === 'agent' ? [{ 1: 1 }] : [], []];
-      if (sql.includes('SELECT * FROM workbench_notifications')) return [[notification], []];
+      if (
+        sql.includes('SELECT * FROM workbench_notifications') ||
+        sql.includes('SELECT n.*,p.node_id AS pa_node')
+      )
+        return [[notification], []];
       if (sql.includes('SELECT p.* FROM web_push_clients'))
         return [
           [
@@ -68,6 +72,7 @@ function pool() {
   };
   return {
     ...connection,
+    query: connection.execute,
     getConnection: vi.fn(async () => connection),
     end: vi.fn(async () => {
       closed = true;

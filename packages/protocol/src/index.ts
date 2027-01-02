@@ -399,6 +399,27 @@ export const runtimeCommandSchema = z.object({
   path: z.string().trim().min(1).max(2048).optional()
 });
 export type RuntimeCommand = z.infer<typeof runtimeCommandSchema>;
+export const DEFAULT_NODE_UPGRADE_REGISTRY = 'https://registry.npmjs.org/';
+/** A registry is a credential-free HTTPS base directory, never a package specifier. */
+export function normalizeNodeUpgradeRegistry(value: unknown): string | undefined {
+  if (
+    typeof value !== 'string' ||
+    value.length > 512 ||
+    !/^https:\/\/[^/]/iu.test(value) ||
+    /[\s\x00-\x1f\x7f\\?#]/u.test(value) ||
+    value.split('/')[2]?.includes('@')
+  )
+    return undefined;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password) return undefined;
+    if (!url.pathname.endsWith('/')) url.pathname += '/';
+    return url.href.length <= 512 ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export const nodeUpgradeStatusSchema = z.object({
   state: z.enum(['IDLE', 'WAITING_FOR_RUNS', 'READY_TO_RESTART', 'FAILED']),
   targetVersion: z
@@ -456,6 +477,8 @@ export const nodeMetadataSchema = z
       .object({ apiVersion: z.literal(1) })
       // Progress extensions do not grant permission to start an upgrade.
       .optional(),
+    /** Both the Node and its current Supervisor support a per-upgrade npm registry. */
+    upgradeRegistry: z.literal(true).optional(),
     /** Node-owned idle admission, independent of live Supervisor progress. */
     idleOnlyUpgrade: z.literal(true).optional(),
     supervisorVersion: z.string().trim().min(1).max(128).optional(),

@@ -34,7 +34,7 @@ const props = defineProps<{
   readonly settings?: readonly SystemSettingDefinition[];
 }>();
 const service = createSystemConfigurationService(props.request, props.settings);
-const originForm = ref<FormInstance>();
+const urlForm = ref<FormInstance>();
 const smtpForm = ref<FormInstance>();
 const smtpValidationError = ref('');
 const smtpDialogOpen = ref(false);
@@ -110,16 +110,23 @@ const smtpRules: FormRules = {
     }
   ]
 };
-const originSetting = service.settings.find((setting) => setting.key === 'html-preview-origin')!;
-const originRules: FormRules = {
-  origin: [
+const urlRules: FormRules = {
+  url: [
     {
-      validator: (_rule, value: unknown, callback) =>
+      validator: (_rule, value: unknown, callback) => {
+        const setting = service.settings.find((item) => item.key === service.editingKey.value);
         callback(
-          service.validValue(originSetting, value)
+          setting && service.validValue(setting, value)
             ? undefined
-            : new Error(translate('generated.systemConfigurationPage.htmlPreviewOriginInvalid'))
-        ),
+            : new Error(
+                translate(
+                  setting?.type === 'registry'
+                    ? 'generated.systemConfigurationPage.nodeUpgradeRegistryInvalid'
+                    : 'generated.systemConfigurationPage.htmlPreviewOriginInvalid'
+                )
+              )
+        );
+      },
       trigger: 'change'
     }
   ]
@@ -152,7 +159,7 @@ async function saveSearch(config: string) {
 }
 
 const listFeedback = createListReadFeedback();
-const originModel = computed(() => ({ origin: drafts.value.htmlPreviewOrigin }));
+
 const rows = computed(() =>
   service.settings.map((setting) => ({
     ...setting,
@@ -173,7 +180,7 @@ function numberDraft(field: string): number | undefined {
   return typeof value === 'number' ? value : undefined;
 }
 
-function originDraft(field: string): string {
+function urlDraft(field: string): string {
   const value = drafts.value[field];
   return typeof value === 'string' ? value : '';
 }
@@ -209,7 +216,8 @@ async function load(): Promise<void> {
 
 async function save(key: string): Promise<void> {
   if (!props.writable || pending.value || editingKey.value !== key) return;
-  if (key === 'html-preview-origin') return submit(originForm, undefined, () => persist(key));
+  if (key === 'html-preview-origin' || key === 'node-upgrade-registry')
+    return submit(urlForm, undefined, () => persist(key));
   if (key !== 'mail-smtp') return persist(key);
   smtpValidationError.value = '';
   if (smtpEnabled.value) {
@@ -329,22 +337,38 @@ onMounted(() => {
           ></MarInputNumber>
           <span v-else-if="row.type === 'number'">{{ snapshot[row.field] }}</span>
           <MarForm
-            v-else-if="row.type === 'origin' && editingKey === row.key"
-            ref="originForm"
+            v-else-if="(row.type === 'origin' || row.type === 'registry') && editingKey === row.key"
+            ref="urlForm"
             scroll-to-error
             :disabled="pending || !writable"
             @submit.prevent="save(row.key)"
-            :model="originModel"
-            :rules="originRules"
+            :model="{ url: drafts[row.field] }"
+            :rules="urlRules"
           >
-            <MarFormItem prop="origin" class="origin-setting-form">
+            <MarFormItem prop="url" class="url-setting-form">
               <MarInput
-                :model-value="originDraft(row.field)"
-                :placeholder="translate(row.placeholderKey)"
+                :model-value="urlDraft(row.field)"
+                :aria-label="row.name"
+                autocomplete="off"
+                inputmode="url"
+                :placeholder="
+                  row.type === 'registry' ? row.initialValue : translate(row.placeholderKey)
+                "
                 @update:model-value="service.setDraft(row.key, $event)"
               />
             </MarFormItem>
+            <MarButton
+              v-if="row.type === 'registry'"
+              link
+              native-type="button"
+              :disabled="!writable || pending || drafts[row.field] === row.initialValue"
+              @click="service.setDraft(row.key, row.initialValue)"
+              >{{ translate('generated.systemConfigurationPage.restoreRegistry') }}</MarButton
+            >
           </MarForm>
+          <span v-else-if="row.type === 'registry'" class="registry-value">{{
+            snapshot[row.field]
+          }}</span>
           <span v-else-if="row.type === 'origin'">{{
             snapshot[row.field] ||
             translate('generated.systemConfigurationPage.htmlPreviewCurrentOrigin')
@@ -527,7 +551,14 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.origin-setting-form {
+.registry-value {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.url-setting-form + .mar-ui-button {
+  margin-block-start: 6px;
+}
+.url-setting-form {
   margin-bottom: 0;
 }
 .smtp-toggle {

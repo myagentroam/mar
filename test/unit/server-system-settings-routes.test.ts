@@ -1,3 +1,4 @@
+import { NodeUpgradeRegistry } from '../../packages/server-core/src/node-upgrade-registry.js';
 import Fastify from '../../ee/server/node_modules/fastify/fastify.js';
 import { describe, expect, it, vi } from 'vitest';
 import { hashOpaque } from '../../ee/server/src/database.js';
@@ -268,3 +269,81 @@ function routeFixture(session = { isAdmin: true }) {
   };
   return { database, audits, htmlPreviewOrigin, session };
 }
+
+it('persists only valid admin registry edits and invalidates selection after success', async () => {
+  const app = Fastify();
+  const fixture = routeFixture();
+  let stored: string | undefined;
+  const changed = vi.fn();
+  const raw = {
+    execute: vi.fn(async (sql: string, args: string[]) => {
+      if (sql.startsWith('SELECT')) return [stored ? [{ setting_value: stored }] : []];
+      stored = args[1];
+      return [{}];
+    })
+  };
+  const config = new NodeUpgradeRegistry({ raw: raw as never }, changed);
+  registerSystemSettingsRoutes({
+    ...fixture,
+    app,
+    nodeUpgradeRegistry: config,
+    publicOrigin: 'https://console.example.test'
+  });
+  try {
+    const patch = (registry: string) =>
+      app.inject({
+        method: 'PATCH',
+        url: '/api/system-settings/node-upgrade-registry',
+        headers,
+        payload: { registry }
+      });
+    expect(
+      (await app.inject({ method: 'GET', url: '/api/system-settings', headers })).json()
+        .nodeUpgradeRegistry
+    ).toBe('https://registry.npmjs.org/');
+    expect((await patch('https://user@mirror.example/')).statusCode).toBe(400);
+    expect(changed).not.toHaveBeenCalled();
+    expect((await patch('https://mirror.example/packages')).json().nodeUpgradeRegistry).toBe(
+      'https://mirror.example/packages/'
+    );
+    expect(changed).toHaveBeenCalledWith('https://mirror.example/packages/');
+    fixture.session.isAdmin = false;
+    expect((await patch('https://other.example/')).statusCode).toBe(403);
+    expect(changed).toHaveBeenCalledOnce();
+  } finally {
+    await app.close();
+  }
+});
+
+it('keeps the live registry in commit order despite delayed acknowledgements and failed writes', async () => {
+  const changed = vi.fn();
+  let release!: () => void;
+  const delay = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let stored = '';
+  const raw = {
+    execute: vi.fn(async (_sql: string, args: string[]) => {
+      const { registry } = JSON.parse(args[1]!);
+      if (registry === 'https://failed.example/') throw new Error('write failed');
+      stored = registry;
+      if (registry === 'https://first.example/') await delay;
+    })
+  };
+  const config = new NodeUpgradeRegistry({ raw: raw as never }, changed);
+  const save = (host: string) => config.write(1, { registry: 'https://' + host + '.example/' });
+  const first = save('first');
+  const second = save('second');
+  await Promise.resolve();
+  release();
+  await Promise.all([first, second]);
+  expect(stored).toBe('https://second.example/');
+  expect(changed).toHaveBeenLastCalledWith(stored);
+  const failed = expect(save('failed')).rejects.toThrow('write failed');
+  await Promise.all([failed, save('third')]);
+  expect(changed.mock.calls.map(([url]) => url)).toEqual([
+    'https://first.example/',
+    'https://second.example/',
+    'https://third.example/'
+  ]);
+});
