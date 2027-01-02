@@ -33,10 +33,165 @@ async function open(offer: boolean | 'relay' = true, confirm: boolean | 'relay' 
         ? { adaptive: true as const }
         : {})
   });
-  return { frames, receive, stream: (await pending)! };
+  return { frames, receive, stream: (await pending)!, mux };
 }
 
 describe('Stream consumption feedback', () => {
+  it('paces sustained data across streams without delaying interactive writes or leaking waits', async () => {
+    vi.useFakeTimers();
+    try {
+      const frames: NodeStreamFrame[] = [];
+      const mux = new NodeStreamMux({
+        maxStreams: 4,
+        adaptive: true,
+        async send(bytes) {
+          frames.push(decodeNodeStreamFrame(bytes));
+        }
+      });
+      const receive = (frame: NodeStreamFrame) => mux.receive(encodeNodeStreamFrame(frame));
+      const connect = async (streamId: number, kind = 'file-download') => {
+        const opened = mux.openStream({ kind, grant: 'ticket' });
+        receive({ type: 'OPENED', streamId, adaptive: true });
+        return (await opened)!;
+      };
+      const a = await connect(1),
+        b = await connect(2),
+        terminal = await connect(3, 'terminal');
+      const write = a.write(new Uint8Array(base * 4));
+      await vi.advanceTimersByTimeAsync(0);
+      for (let i = 0; i < 8; i++) {
+        await vi.advanceTimersByTimeAsync(50);
+        receive({ type: 'WINDOW', streamId: 1, bytes: 32768 });
+      }
+      frames.length = 0;
+      const second = b.write(new Uint8Array(base));
+      await vi.advanceTimersByTimeAsync(1);
+      await terminal.write(Uint8Array.of(1));
+      expect(frames.at(-1)).toMatchObject({ type: 'DATA', streamId: 3 });
+      expect(frames.filter((f) => f.type === 'DATA' && f.streamId === 2).length).toBeLessThan(2);
+      receive({ type: 'FIN', streamId: 1 });
+      b.close();
+      await expect(second).rejects.toThrow('NODE_STREAM_CANCELLED');
+      const count = frames.length;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(
+        frames
+          .slice(count)
+          .some((f) => f.type === 'DATA' && f.streamId === 1 && f.bytes.length < 32768)
+      ).toBe(true);
+      expect(frames.slice(count).some((f) => f.streamId === 2)).toBe(false);
+      mux.disconnect();
+      await expect(write).rejects.toThrow('NODE_STREAM_DISCONNECTED');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('releases a pending Relay write on remote reset without a late DATA frame', async () => {
+    vi.useFakeTimers();
+    try {
+      const { stream, receive, frames } = await open('relay', 'relay');
+      const write = stream.write(new Uint8Array(base * 4));
+      for (let i = 0; i < 6; i++) {
+        await vi.advanceTimersByTimeAsync(50);
+        receive({ type: 'WINDOW', streamId: 1, bytes: 32768 });
+      }
+      await vi.advanceTimersByTimeAsync(1);
+      expect(vi.getTimerCount()).toBe(1);
+      receive({ type: 'RESET', streamId: 1, code: 'NODE_STREAM_CANCELLED' });
+      await expect(write).rejects.toThrow('NODE_STREAM_CANCELLED');
+      expect(vi.getTimerCount()).toBe(0);
+      const count = frames.length;
+      await vi.runAllTimersAsync();
+      expect(frames).toHaveLength(count);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps clocks local to a peer and forgets the old pace after its last stream resets', async () => {
+    vi.useFakeTimers();
+    try {
+      const { mux, stream, receive, frames } = await open();
+      const pending = stream.write(new Uint8Array(base * 4));
+      for (let i = 0; i < 6; i++) {
+        await vi.advanceTimersByTimeAsync(50);
+        receive({ type: 'WINDOW', streamId: 1, bytes: 32768 });
+      }
+      await vi.advanceTimersByTimeAsync(1);
+      expect(vi.getTimerCount()).toBe(1);
+      const other = await open();
+      await other.stream.write(new Uint8Array(32768));
+      expect(other.frames.at(-1)).toMatchObject({ type: 'DATA', bytes: { length: 32768 } });
+      other.mux.disconnect();
+      stream.close();
+      await expect(pending).rejects.toThrow('NODE_STREAM_CANCELLED');
+      const next = mux.openStream({ kind: 'file-upload', grant: 'fresh' });
+      receive({ type: 'OPENED', streamId: 2, adaptive: true });
+      await (await next)!.write(new Uint8Array(32768));
+      expect(frames.at(-1)).toMatchObject({ type: 'DATA', streamId: 2, bytes: { length: 32768 } });
+      mux.disconnect();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not pace a fresh transfer from idle traffic beside an unread sibling', async () => {
+    vi.useFakeTimers();
+    try {
+      const { mux, stream, receive, frames } = await open();
+      await stream.write(new Uint8Array(base));
+      const pending = mux.openStream({ kind: 'terminal', grant: 'term' });
+      receive({ type: 'OPENED', streamId: 2, adaptive: true });
+      const terminal = (await pending)!;
+      for (let i = 0; i < 65; i++) {
+        await terminal.write(Uint8Array.of(1));
+        await vi.advanceTimersByTimeAsync(100);
+        receive({ type: 'WINDOW', streamId: 2, bytes: 1024 });
+      }
+      const fresh = mux.openStream({ kind: 'file-upload', grant: 'fresh' });
+      receive({ type: 'OPENED', streamId: 3, adaptive: true });
+      const transfer = (await fresh)!.write(new Uint8Array(32768));
+      await vi.advanceTimersByTimeAsync(0);
+      const first = frames.at(-1);
+      await vi.runAllTimersAsync();
+      await transfer;
+      mux.disconnect();
+      expect(first).toMatchObject({ type: 'DATA', streamId: 3, bytes: { length: 32768 } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([4, 9])('forgets a stalled sibling after %i feedback intervals', async (intervals) => {
+    vi.useFakeTimers();
+    try {
+      const { mux, stream, receive, frames } = await open();
+      await stream.write(new Uint8Array(base));
+      receive({ type: 'WINDOW', streamId: 1, bytes: 32768 });
+      const pending = mux.openStream({ kind: 'file-upload', grant: 'upload' });
+      receive({ type: 'OPENED', streamId: 2, adaptive: true });
+      const upload = (await pending)!;
+      const sending = upload.write(new Uint8Array(base * 4));
+      for (let i = 0; i < intervals; i++) {
+        await vi.advanceTimersByTimeAsync(50);
+        receive({ type: 'WINDOW', streamId: 2, bytes: 32768 });
+      }
+      upload.close();
+      await expect(sending).rejects.toThrow('NODE_STREAM_CANCELLED');
+      const next = stream.write(new Uint8Array(32768));
+      await vi.runAllTimersAsync();
+      await next;
+      const last = frames.at(-1);
+      mux.disconnect();
+      expect(last?.type === 'DATA' && last.bytes.length).toBe(32768);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('returns only consumed credit in batches, including a timed tail, and cancels on reset', async () => {
     vi.useFakeTimers();
     try {
@@ -140,6 +295,10 @@ describe('Stream consumption feedback', () => {
       const fast = outstanding();
       expect(fast).toBeGreaterThan(base);
       for (let i = 0; i < 18; i++) await consume(100);
+      expect(outstanding()).toBeLessThan(fast);
+      // No further credit arrives. Let already authorized writes reach the carrier
+      // before checking the window floor, not the transient pacing backlog.
+      await vi.runAllTimersAsync();
       expect(outstanding()).toBeLessThan(fast);
       expect(outstanding()).toBeGreaterThanOrEqual(base);
       stream.close();

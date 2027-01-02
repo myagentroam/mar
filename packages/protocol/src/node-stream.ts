@@ -1,3 +1,4 @@
+import type { PeerPacer } from './node-stream-pacer.js';
 import { StreamCredit, type StreamBudget } from './node-stream-flow.js';
 import {
   NODE_STREAM_CHUNK_BYTES,
@@ -40,7 +41,8 @@ export class NodeStream implements AsyncIterable<Uint8Array> {
       signal?: AbortSignal,
       submitted?: () => void
     ) => Promise<void>,
-    private readonly release: (error?: Error) => void
+    private readonly release: (error?: Error) => void,
+    private readonly pacer?: PeerPacer
   ) {}
 
   enableAdaptiveWindow(outgoing: StreamBudget, incoming: StreamBudget, maximum?: number) {
@@ -76,9 +78,14 @@ export class NodeStream implements AsyncIterable<Uint8Array> {
         const size = Math.min(
           bytes.length - offset,
           this.#sendCredit.available,
-          NODE_STREAM_CHUNK_BYTES
+          this.pacer?.chunkSize ?? NODE_STREAM_CHUNK_BYTES
         );
         this.#sendCredit.reserve(nodeStreamCreditCost(size));
+        const wait = this.pacer?.wait(size, this);
+        if (wait) {
+          await wait;
+          if (this.#failure !== undefined) throw this.#failure;
+        }
         await this.#send({
           type: 'DATA',
           streamId: this.id,
@@ -135,6 +142,7 @@ export class NodeStream implements AsyncIterable<Uint8Array> {
           this.reset('NODE_STREAM_FLOW_INVALID');
           return;
         }
+        this.pacer?.consumed(this.#sendCredit, frame.bytes);
         this.#writable?.resolve();
         return;
       case 'FIN':
@@ -166,6 +174,8 @@ export class NodeStream implements AsyncIterable<Uint8Array> {
 
   #release(error?: Error): void {
     clearTimeout(this.#flushTimer);
+    this.pacer?.wake(this);
+    this.pacer?.release(this.#sendCredit);
     this.#sendCredit.release();
     this.#receiveCredit.release();
     this.release(error);
@@ -230,7 +240,10 @@ export class NodeStream implements AsyncIterable<Uint8Array> {
     const commit = () => {
       if (submitted || this.#failure) return;
       submitted = true;
-      if (frame.type === 'DATA') this.#sendCredit.submit();
+      if (frame.type === 'DATA') {
+        this.#sendCredit.submit();
+        this.pacer?.sent(this.#sendCredit, nodeStreamCreditCost(frame.bytes.length));
+      }
       if (frame.type === 'WINDOW' && !this.#receivedFin) this.#receiveCredit.refund(frame.bytes);
     };
     try {

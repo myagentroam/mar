@@ -1,3 +1,4 @@
+import { PeerPacer } from './node-stream-pacer.js';
 import { StreamBudget } from './node-stream-flow.js';
 import { NodeStream } from './node-stream.js';
 import {
@@ -29,6 +30,7 @@ type Options = {
 /** Owns the substreams on one admitted carrier; the path adapter owns the carrier itself. */
 export class NodeStreamMux {
   readonly #entries = new Map<number, Entry>();
+  readonly #pacer = new PeerPacer();
   readonly #outgoing = new StreamBudget();
   readonly #incoming = new StreamBudget();
   #lastStreamId = 0;
@@ -153,7 +155,8 @@ export class NodeStreamMux {
             entry.pending?.reject(error);
             scope.abort(error);
           }
-        }
+        },
+        this.#pacer
       )
     };
     this.#entries.set(id, entry);
