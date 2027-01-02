@@ -1297,7 +1297,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .workspace-branches > li:not(.workspace-group, :hover) {
+  .workspace-branches > li.selected:not(:hover) {
     transition: background-color var(--mar-motion-duration-collapse)
       var(--mar-motion-easing-collapse);
   }

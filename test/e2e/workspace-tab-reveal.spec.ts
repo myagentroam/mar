@@ -450,6 +450,13 @@ for (const width of [1280, 390]) {
     const sibling = tree.getByRole('button', { name: '/folder-0', exact: true }).locator('..');
     await sibling.hover({ position: { x: 3, y: 12 } });
     await expect(sibling).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const next = tree.getByRole('button', { name: '/folder-1', exact: true }).locator('..');
+    await next.hover({ position: { x: 3, y: 12 } });
+    // Sample immediately: a retrying CSS assertion would hide a fading hover trail.
+    expect(await sibling.evaluate((row) => getComputedStyle(row).backgroundColor)).toBe(
+      'rgba(0, 0, 0, 0)'
+    );
+    await expect(next).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     if (width >= 768) {
       const row = (await sibling.boundingBox())!;
       await page.mouse.click(bounds.x + 4, row.y + row.height / 2, { button: 'right' });
