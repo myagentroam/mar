@@ -3,11 +3,11 @@ import type { WebSocket } from 'ws';
 import {
   createEnvelope,
   systemStatusDeltaSchema,
-  nodeCapabilitiesSchema,
   nodeEnvelopeSchema,
   type NodeCapabilities,
   type NodeEnvelope
 } from '@myagentroam/protocol';
+import { parseNodeCapabilities } from './node-capabilities.js';
 import type { NodeIdentityStore } from './node-identity.js';
 import { safePublicError } from './http-errors.js';
 const NODE_HEARTBEAT_TIMEOUT_MS = 45_000;
@@ -16,7 +16,7 @@ const NODE_HEARTBEAT_SWEEP_MS = 15_000;
 /** Owns control connection identity, capability admission, and ordered per-Node writes. */
 export class NodeIdentityControl {
   protected readonly sockets = new Map<string, WebSocket>();
-  protected readonly capabilities = new Map<string, NodeCapabilities>();
+  private readonly capabilities = new Map<string, NodeCapabilities>();
   private readonly reports = new WeakMap<WebSocket, { confirmed: boolean; sequence: number }>();
   private readonly lastHeartbeatAt = new Map<string, number>();
   private readonly attached = new Set<WebSocket>();
@@ -400,11 +400,8 @@ export class NodeIdentityControl {
         const previous = this.sockets.get(node.id);
         this.sockets.set(node.id, socket);
         this.lastHeartbeatAt.set(node.id, Date.now());
-        const capabilities = storedCapabilities(node.metadata);
-        if (capabilities === undefined) this.capabilities.delete(node.id);
-        else this.capabilities.set(node.id, capabilities);
-        // Persisted capabilities describe the previous connection, not this binary.
-        // Wait for this socket’s own capability report, independent of application version.
+        // Reconnection starts without negotiated features. Stored metadata is display-only.
+        this.capabilities.delete(node.id);
         this.freshCapabilities.delete(socket);
 
         const replaced = previous !== undefined && previous !== socket;
@@ -429,12 +426,12 @@ export class NodeIdentityControl {
     envelope: NodeEnvelope,
     value: unknown = envelope.payload
   ): NodeCapabilities | undefined {
-    const parsed = nodeCapabilitiesSchema.safeParse(value);
-    if (!parsed.success) {
+    const parsed = parseNodeCapabilities(value);
+    if (!parsed) {
       this.sendError(socket, 'MESSAGE_INVALID', envelope.id);
       return undefined;
     }
-    return parsed.data;
+    return parsed;
   }
 
   protected send(socket: WebSocket, type: string, payload: unknown, replyTo?: string): void {
@@ -472,8 +469,9 @@ function toStoredCapabilities(capabilities: NodeCapabilities): {
     nodeVersion: capabilities.nodeVersion,
     codex: capabilities.codex,
     claudeCode: capabilities.claudeCode,
-    ...(capabilities.openCode === undefined ? {} : { openCode: capabilities.openCode }),
-    ...(capabilities.marAgent === undefined ? {} : { marAgent: capabilities.marAgent }),
+    // Top-level reports alone own runner availability, including removal.
+    openCode: capabilities.openCode,
+    marAgent: capabilities.marAgent,
     ...(capabilities.marAgentRuntimeCredentials === undefined
       ? {}
       : { marAgentRuntimeCredentials: capabilities.marAgentRuntimeCredentials }),
@@ -495,14 +493,4 @@ function toStoredCapabilities(capabilities: NodeCapabilities): {
   return {
     metadata: JSON.stringify(metadata)
   };
-}
-
-function storedCapabilities(metadata: string): NodeCapabilities | undefined {
-  try {
-    const parsed: unknown = JSON.parse(metadata);
-    const capabilities = nodeCapabilitiesSchema.safeParse(parsed);
-    return capabilities.success ? capabilities.data : undefined;
-  } catch {
-    return undefined;
-  }
 }

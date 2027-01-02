@@ -1,5 +1,6 @@
 import { nodeCapabilitiesSchema, nodeMetadataSchema } from '@myagentroam/protocol';
 import { z } from 'zod';
+import { projectNodeFields } from './node-capabilities.js';
 
 const publicCapabilityFields = z.object(nodeCapabilitiesSchema.shape).pick({
   codex: true,
@@ -24,21 +25,6 @@ const publicMetadataFields = nodeMetadataSchema
   })
   .extend({ ownerType: z.enum(['PERSONAL', 'ORGANIZATION']) }).shape;
 
-// Stored snapshots are display data, not a fresh report. An invalid or absent field must not hide
-// other valid facts, and only parsed fields may be published.
-function projectStoredFields<Shape extends Record<string, z.ZodType>>(
-  fields: Shape,
-  stored: Record<string, unknown>
-): Partial<z.output<z.ZodObject<Shape>>> {
-  return Object.fromEntries(
-    Object.entries(fields).flatMap(([key, schema]) => {
-      if (!Object.hasOwn(stored, key)) return [];
-      const parsed = schema.safeParse(stored[key]);
-      return parsed.success ? [[key, parsed.data]] : [];
-    })
-  ) as Partial<z.output<z.ZodObject<Shape>>>;
-}
-
 export function publicNode<
   T extends {
     readonly id: string;
@@ -60,8 +46,8 @@ export function publicNode<
   } catch {
     // Corrupt persisted metadata does not leak an internal database error.
   }
-  const info = projectStoredFields(publicMetadataFields, stored);
-  const capabilities = projectStoredFields(publicCapabilityFields, stored);
+  const info = projectNodeFields(publicMetadataFields, stored);
+  const capabilities = projectNodeFields(publicCapabilityFields, stored);
   return {
     ...node,
     platform: info.platform ?? 'unknown',

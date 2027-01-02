@@ -1589,7 +1589,7 @@ export class NodeControl extends NodeIdentityControl {
       nodeId,
       envelope,
       isCurrentConnection: () => this.sockets.get(nodeId) === socket,
-      capability: this.capabilities.get(nodeId)?.marAgentRuntimeCredentials,
+      capability: this.nodeCapabilities(nodeId)?.marAgentRuntimeCredentials,
       service: this.runtimeCredentials,
       respond: (payload) => this.send(socket, 'credential.response', payload, envelope.id)
     });

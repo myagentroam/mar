@@ -2,6 +2,7 @@ import Fastify from '../../ee/server/node_modules/fastify/fastify.js';
 import type { FastifyReply } from '../../ee/server/node_modules/fastify/fastify.js';
 import { hashOpaque } from '../../ee/server/src/database.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parseNodeCapabilities } from '../../packages/server-core/src/node-capabilities.js';
 import { registerPromptCompletionRoutes } from '../../packages/server-core/src/prompt-completion-routes.js';
 import { PromptCompletionClientService } from '../../packages/web-core/src/service/prompt-completion-client-service.js';
 import { PromptCompletionNodeService } from '../../mar-node/src/service/prompt-completion-node-service.js';
@@ -231,6 +232,46 @@ describe('Server prompt completion routes', () => {
     expect(f.nodeControl.requestConversationNode).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { connected: false, disabled: false },
+    { connected: true, disabled: true }
+  ])('does not use a live capability when node eligibility is %o', async (status) => {
+    const f = fixture();
+    Object.assign(f.nodes[0]!, status);
+    const response = await f.app.inject({
+      method: 'POST',
+      url: '/api/nodes/node-1/prompt-completion/context',
+      headers: memberHeaders(),
+      payload: contextInput()
+    });
+    expect(response.statusCode).toBe(409);
+    expect(f.nodeControl.requestNode).not.toHaveBeenCalled();
+  });
+
+  it('uses only the current connection during renegotiation, not a stale stored snapshot', async () => {
+    const f = fixture();
+    const request = () =>
+      f.app.inject({
+        method: 'POST',
+        url: '/api/nodes/node-1/prompt-completion/context',
+        headers: memberHeaders(),
+        payload: contextInput()
+      });
+    f.nodeControl.nodeCapabilities.mockReturnValueOnce(undefined);
+    expect((await request()).statusCode).toBe(409);
+    f.nodeControl.nodeCapabilities.mockReturnValueOnce(
+      parseNodeCapabilities(JSON.parse(capabilityMetadata('unknown', false)))
+    );
+    expect((await request()).statusCode).toBe(409);
+    expect(f.nodeControl.requestNode).not.toHaveBeenCalled();
+    f.nodes[0]!.metadata = capabilityMetadata('unknown', false);
+    f.nodeControl.nodeCapabilities.mockReturnValueOnce(
+      parseNodeCapabilities(JSON.parse(capabilityMetadata()))
+    );
+    expect((await request()).statusCode).toBe(200);
+    expect(f.nodeControl.requestNode).toHaveBeenCalledTimes(1);
+  });
+
   it('uses the capability rather than a historical per-feature version gate', async () => {
     const f = fixture();
     const url = '/api/nodes/node-1/prompt-completion/context';
@@ -242,7 +283,10 @@ describe('Server prompt completion routes', () => {
     });
     expect(request.statusCode).toBe(200);
 
-    f.nodes[0]!.metadata = capabilityMetadata('unknown');
+    f.nodes[0]!.metadata = JSON.stringify({
+      ...JSON.parse(capabilityMetadata('unknown')),
+      terminalDirect: { apiVersion: 99 }
+    });
     const unknownVersion = await f.app.inject({
       method: 'POST',
       url,
@@ -443,6 +487,9 @@ function fixture() {
   const requestConversationNode = vi.fn();
   const nodeControl = {
     listNodes: vi.fn(async () => nodes),
+    nodeCapabilities: vi.fn((_nodeId: string) =>
+      parseNodeCapabilities(JSON.parse(nodes[0]!.metadata))
+    ),
     ownsWorkbenchConnection: vi.fn(() => true),
     requestNode,
     requestConversationNode

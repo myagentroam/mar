@@ -3,12 +3,12 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Pool } from 'mysql2/promise';
 import { z } from 'zod';
 import {
-  nodeCapabilitiesSchema,
   promptCompletionTargetSchema,
   promptCompletionCancelSchema,
   promptCompletionContextInputSchema,
   promptCompletionGenerateInputSchema
 } from '@myagentroam/protocol';
+import type { NodeIdentityControl } from './node-identity-control.js';
 import { isAllowedOrigin } from './auth.js';
 import { protectedAdmin, validCsrf, type SessionLookup } from './session.js';
 import { sendError } from './http-errors.js';
@@ -24,7 +24,6 @@ import {
 
 type CompletionNode = {
   readonly id: string;
-  readonly metadata: string;
   readonly connected: boolean;
   readonly disabled: boolean;
 };
@@ -45,9 +44,10 @@ export function registerPromptCompletionRoutes(input: {
   readonly resources: {
     assertCanUseWorkspace(userId: number, nodeId: string, workspaceId: string): Promise<unknown>;
   };
-  readonly nodeControl: WorkspaceNodeControl & {
-    listNodes(): readonly CompletionNode[] | Promise<readonly CompletionNode[]>;
-  };
+  readonly nodeControl: WorkspaceNodeControl &
+    Pick<NodeIdentityControl, 'nodeCapabilities'> & {
+      listNodes(): readonly CompletionNode[] | Promise<readonly CompletionNode[]>;
+    };
   readonly publicOrigin?: string;
   readonly status?: SystemStatusSink;
 }): void {
@@ -61,18 +61,12 @@ export function registerPromptCompletionRoutes(input: {
     available: async (nodeId, trigger) => {
       const node = (await nodeControl.listNodes()).find((candidate) => candidate.id === nodeId);
       if (!node || !node.connected || node.disabled) return false;
-      let raw: unknown;
-      try {
-        raw = JSON.parse(node.metadata);
-      } catch {
-        return false;
-      }
-      const capabilities = nodeCapabilitiesSchema.safeParse(raw);
-      if (!capabilities.success || capabilities.data.promptCompletion?.apiVersion !== 1)
-        return false;
-      if (trigger === 'AUTO' && capabilities.data.promptCompletion.automaticTriggers !== true)
-        return false;
-      return true;
+      // Stored metadata may describe the previous connection or lag a withdrawal.
+      const capability = nodeControl.nodeCapabilities(nodeId)?.promptCompletion;
+      return (
+        capability?.apiVersion === 1 &&
+        (trigger !== 'AUTO' || capability.automaticTriggers === true)
+      );
     },
     authorize: async (actor, nodeId, target) => {
       const revalidate = async () => {

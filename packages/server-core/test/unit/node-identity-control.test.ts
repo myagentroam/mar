@@ -21,7 +21,9 @@ class Socket extends EventEmitter {
 
 function fixture(status?: ConstructorParameters<typeof NodeIdentityControl>[2]) {
   const store = {
-    registerNode: vi.fn(async () => undefined),
+    registerNode: vi.fn(
+      async (): Promise<{ nodeId: string; credential: string } | undefined> => undefined
+    ),
     authenticateNode: vi.fn(async () => ({
       id: 'node-1',
       ownerUserId: 1,
@@ -548,46 +550,191 @@ describe('public Node identity connection lifecycle', () => {
     }
   });
 
-  it('persists and projects the local ChatGPT login capability across reconnection', async () => {
+  it('accepts registration with an incompatible capability without enabling it', async () => {
     const { control, store, attach } = fixture();
-    const chatgptLogin = { apiVersion: 3, loopback: true };
+    try {
+      store.registerNode.mockResolvedValueOnce({ nodeId: 'node-1', credential: 'fixture' });
+      const socket = attach();
+      socket.receive('register', {
+        registrationToken: 'fixture',
+        capabilities: {
+          platform: 'linux',
+          architecture: 'x64',
+          nodeVersion: 'v24',
+          codex: { available: false },
+          claudeCode: { available: false },
+          sessionAside: { apiVersion: 99 },
+          sessionGroups: { apiVersion: 1 }
+        }
+      });
+      await vi.waitFor(() => expect(control.isNodeConnected('node-1')).toBe(true));
+      expect(control.nodeCapabilities('node-1')?.sessionAside).toBeUndefined();
+      expect(control.nodeCapabilities('node-1')?.sessionGroups).toEqual({ apiVersion: 1 });
+      expect(control.sendAuthenticatedNode('node-1', 'workbench.request', {})).toBe(true);
+    } finally {
+      control.close();
+    }
+  });
+
+  it.each([1, 2, 3, 4])(
+    'admits ordinary traffic across reconnection with ChatGPT login v%i',
+    async (apiVersion) => {
+      const { control, store, attach } = fixture();
+      const chatgptLogin = { apiVersion, loopback: true };
+      const supported = apiVersion === 3 ? chatgptLogin : undefined;
+      try {
+        const socket = attach();
+        socket.receive('authenticate', { nodeId: 'node-1', credential: 'fixture' });
+        await vi.waitFor(() => expect(control.isNodeConnected('node-1')).toBe(true));
+        expect(
+          control.sendAuthenticatedNode('node-1', 'node.request', { operation: 'node.metrics' })
+        ).toBe(false);
+        socket.receive('capabilities', {
+          platform: 'linux',
+          architecture: 'x64',
+          nodeVersion: 'v24.15.0',
+          nodeAppVersion: '0.11.39',
+          codex: { available: false },
+          claudeCode: { available: false },
+          chatgptLogin
+        });
+        await vi.waitFor(() => expect(store.updateNodeHeartbeat).toHaveBeenCalledTimes(2));
+        expect(
+          control.sendAuthenticatedNode('node-1', 'node.request', { operation: 'node.metrics' })
+        ).toBe(true);
+        const metadata = store.updateNodeHeartbeat.mock.calls[1]![1]!.metadata;
+        expect(JSON.parse(metadata).chatgptLogin).toEqual(supported);
+        const node = { ...(await store.authenticateNode()), metadata };
+        expect(publicNode({ ...node, connected: true }).capabilities.chatgptLogin).toEqual(
+          supported
+        );
+        socket.close();
+        const readSnapshot = vi.fn(() => metadata);
+        store.authenticateNode.mockResolvedValue({
+          ...node,
+          get metadata() {
+            return readSnapshot();
+          }
+        });
+        const next = attach();
+        next.receive('authenticate', { nodeId: 'node-1', credential: 'fixture' });
+        await vi.waitFor(() => expect(control.isNodeConnected('node-1')).toBe(true));
+        expect(readSnapshot).not.toHaveBeenCalled();
+        expect(control.nodeCapabilities('node-1')).toBeUndefined();
+        next.receive('capabilities', { ...JSON.parse(metadata), chatgptLogin });
+        await vi.waitFor(() => expect(control.nodeCapabilities('node-1')).toBeDefined());
+        expect(
+          control.sendAuthenticatedNode('node-1', 'node.request', { operation: 'node.metrics' })
+        ).toBe(true);
+        expect(control.nodeCapabilities('node-1')?.chatgptLogin).toEqual(supported);
+        expect(
+          publicNode({
+            ...node,
+            metadata: JSON.stringify({ ...JSON.parse(metadata), chatgptLogin: undefined }),
+            connected: true
+          })
+        ).not.toHaveProperty('capabilities.chatgptLogin');
+      } finally {
+        control.close();
+      }
+    }
+  );
+
+  it('isolates incompatible declarations and replaces the entire effective snapshot on each report', async () => {
+    const { control, store, attach } = fixture();
     try {
       const socket = attach();
       socket.receive('authenticate', { nodeId: 'node-1', credential: 'fixture' });
       await vi.waitFor(() => expect(control.isNodeConnected('node-1')).toBe(true));
+      const base = {
+        platform: 'linux',
+        architecture: 'x64',
+        nodeVersion: 'v24',
+        codex: { available: true },
+        claudeCode: { available: false },
+        sessionGroups: { apiVersion: 1 }
+      };
+      const valid = {
+        ...base,
+        promptCompletion: { apiVersion: 1 },
+        metadata: { desktopSession: 'AVAILABLE', upgradeProgress: { apiVersion: 1 } }
+      };
+      socket.receive('capabilities', valid);
+      await vi.waitFor(() => expect(control.nodeCapabilities('node-1')).toEqual(valid));
+      socket.receive('capabilities', {
+        ...base,
+        codex: { available: 'bad' },
+        marAgent: { available: 1 },
+        promptCompletion: { apiVersion: 9 },
+        systemStatus: { apiVersion: 99 },
+        terminalDirect: { apiVersion: 99 },
+        metadata: {
+          desktopSession: 'AVAILABLE',
+          upgradeProgress: { apiVersion: 2 },
+          marAgent: { available: true }
+        },
+        conversationHosting: {
+          state: 'AVAILABLE',
+          apiVersion: 1,
+          sandboxBackend: 'BUBBLEWRAP',
+          sandboxPolicyVersion: 1,
+          acceptsNewConversations: true,
+          supportsExistingConversations: true,
+          capacity: 'AVAILABLE'
+        }
+      });
+      await vi.waitFor(() => expect(store.updateNodeHeartbeat).toHaveBeenCalledTimes(3));
+      const effective = control.nodeCapabilities('node-1')!;
+      expect(effective).toMatchObject({
+        codex: { available: false },
+        sessionGroups: { apiVersion: 1 },
+        metadata: { desktopSession: 'AVAILABLE' }
+      });
+      for (const key of [
+        'marAgent',
+        'promptCompletion',
+        'conversationHosting',
+        'systemStatus',
+        'terminalDirect'
+      ])
+        expect(effective).not.toHaveProperty(key);
+      const saved = JSON.parse(store.updateNodeHeartbeat.mock.calls.at(-1)![1]!.metadata);
+      expect(saved).not.toHaveProperty('marAgent');
+      expect(saved).not.toHaveProperty('upgradeProgress');
+      expect(saved).not.toHaveProperty('promptCompletion');
+      expect(control.sendAuthenticatedNode('node-1', 'workbench.request', {})).toBe(true);
+      socket.receive('capabilities', valid);
+      await vi.waitFor(() => expect(control.nodeCapabilities('node-1')).toEqual(valid));
+    } finally {
+      control.close();
+    }
+  });
+
+  it('keeps incomplete identity envelopes pending but accepts a subsequent valid report', async () => {
+    const { control, attach } = fixture();
+    try {
+      const socket = attach();
+      socket.receive('authenticate', { nodeId: 'node-1', credential: 'fixture' });
+      await vi.waitFor(() => expect(control.isNodeConnected('node-1')).toBe(true));
+      socket.receive('capabilities', { platform: 'linux', systemStatus: { apiVersion: 99 } });
+      await vi.waitFor(() =>
+        expect(socket.send.mock.calls.at(-1)![0]).toContain('MESSAGE_INVALID')
+      );
+      expect(control.sendAuthenticatedNode('node-1', 'workbench.request', {})).toBe(false);
       socket.receive('capabilities', {
         platform: 'linux',
         architecture: 'x64',
-        nodeVersion: 'v24.15.0',
-        nodeAppVersion: '0.11.39',
-        codex: { available: false },
-        claudeCode: { available: false },
-        chatgptLogin
+        nodeVersion: 'v24',
+        metadata: 'bad',
+        browserSettings: 'bad'
       });
-      await vi.waitFor(() => expect(store.updateNodeHeartbeat).toHaveBeenCalledTimes(2));
-      const metadata = store.updateNodeHeartbeat.mock.calls[1]![1]!.metadata;
-      expect(JSON.parse(metadata).chatgptLogin).toEqual(chatgptLogin);
-      const node = { ...(await store.authenticateNode()), metadata };
-      expect(publicNode({ ...node, connected: true })).toMatchObject({
-        capabilities: { chatgptLogin }
-      });
-      socket.close();
-      store.authenticateNode.mockResolvedValue(node);
-      const next = attach();
-      next.receive('authenticate', { nodeId: 'node-1', credential: 'fixture' });
-      await vi.waitFor(() => expect(control.isNodeConnected('node-1')).toBe(true));
-      expect(control.nodeCapabilities('node-1')).toBeUndefined();
-      next.receive('capabilities', JSON.parse(metadata));
       await vi.waitFor(() =>
-        expect(control.nodeCapabilities('node-1')?.chatgptLogin).toEqual(chatgptLogin)
-      );
-      expect(
-        publicNode({
-          ...node,
-          metadata: JSON.stringify({ ...JSON.parse(metadata), chatgptLogin: undefined }),
-          connected: true
+        expect(control.nodeCapabilities('node-1')).toMatchObject({
+          codex: { available: false },
+          claudeCode: { available: false }
         })
-      ).not.toHaveProperty('capabilities.chatgptLogin');
+      );
+      expect(control.sendAuthenticatedNode('node-1', 'workbench.request', {})).toBe(true);
     } finally {
       control.close();
     }
