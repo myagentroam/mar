@@ -295,8 +295,12 @@ export class CodexCredentialService {
       (actor, raw, type) => this.#prepareLoginDraft(actor, raw, type),
       (userId, id) => this.#requireManagedCredential(userId, id),
       this.#scopes,
-      (url, method, proxy, headers) => this.#requestWithProxy(url, method, proxy, headers),
-      (mutate, owner) => this.#mutateDocument(mutate, undefined, owner),
+      (url, method, proxy, headers, body, signal) =>
+        this.#requestWithProxy(url, method, proxy, headers, body, {
+          maxResponseBytes: 512 * 1024,
+          signal
+        }),
+      (mutate, validateCommit, owner) => this.#mutateDocument(mutate, validateCommit, owner),
       (userId, id, ownership, connection) =>
         this.#assertNetworkProxyBinding(userId, id, ownership, connection),
       (userId, credential, event) => this.#recordAudit(userId, credential, event),
@@ -1478,11 +1482,12 @@ export class CodexCredentialService {
     headers: Record<string, string>,
     body?: string,
     responsePolicy?: {
+      readonly signal?: AbortSignal;
       readonly maxResponseBytes?: number;
       readonly discardBodyWhenNotOk?: boolean;
     }
   ): Promise<Response> {
-    const request = requestOptions(method, headers, body);
+    const request = requestOptions(method, headers, body, responsePolicy?.signal);
     if (socks5Url === undefined) {
       const response = await this.#request(url, request);
       if (responsePolicy?.discardBodyWhenNotOk === true && !response.ok)
@@ -1928,14 +1933,16 @@ function codexProfileUsageUrl(codexBaseUrl: string): string {
 function requestOptions(
   method: string,
   headers: Record<string, string>,
-  body?: string
+  body?: string,
+  signal?: AbortSignal
 ): RequestInit {
+  const deadline = AbortSignal.timeout(10_000);
   return {
     method,
     headers,
     ...(body === undefined ? {} : { body }),
     redirect: 'error',
-    signal: AbortSignal.timeout(10_000)
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline
   };
 }
 

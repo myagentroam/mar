@@ -1,6 +1,9 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   CHATGPT_JWKS_ENDPOINT,
+  CHATGPT_RESOURCE,
+  CHATGPT_TOKEN_ENDPOINT,
+  chatgptTokenResponseSchema,
   CHATGPT_ISSUER,
   chatgptNodeLoginStatusSchema,
   codexLoginAttemptSchema,
@@ -27,6 +30,9 @@ interface ChatgptLoginAttemptRecord {
   readonly draft: LoginDraft;
   readonly nodeId: string;
   readonly nonce: string;
+  readonly hostId: string;
+  verifier: string;
+  readonly abort: AbortController;
   readonly targetRevision?: number | undefined;
   readonly clientId?: string | undefined;
   readonly subject?: string | undefined;
@@ -63,10 +69,13 @@ export class ChatgptLoginService {
       url: string,
       method: string,
       proxy: string | undefined,
-      headers: Record<string, string>
+      headers: Record<string, string>,
+      body: string | undefined,
+      signal: AbortSignal
     ) => Promise<Response>,
     private readonly mutate: <T>(
       fn: (document: CredentialDocument, connection: CredentialTransaction) => T | Promise<T>,
+      validateCommit: () => void,
       owner: CredentialRecord['ownership']
     ) => Promise<T>,
     private readonly assertProxyBinding: (
@@ -91,21 +100,21 @@ export class ChatgptLoginService {
   }
   close(): void {
     this.closed = true;
-    for (const attempt of this.attempts.values()) {
-      clearTimeout(attempt.timer);
-      void this.node?.(attempt.actor, attempt.nodeId, 'chatgpt.login.cancel', {
-        attemptId: attempt.id
-      }).catch(() => undefined);
-    }
-    this.attempts.clear();
+    for (const attempt of this.attempts.values()) void this.#discard(attempt);
   }
   async cancel(actor: LoginActor, id: string): Promise<void> {
-    const attempt = this.#ownedChatgptAttempt(actor, id);
-    this.attempts.delete(id);
+    await this.#discard(this.#ownedChatgptAttempt(actor, id));
+  }
+  async #discard(attempt: ChatgptLoginAttemptRecord): Promise<void> {
+    if (this.attempts.get(attempt.id) !== attempt) return;
+    this.attempts.delete(attempt.id);
     clearTimeout(attempt.timer);
-    await this.node!(actor, attempt.nodeId, 'chatgpt.login.cancel', { attemptId: id }).catch(
-      () => undefined
-    );
+    attempt.verifier = '';
+    attempt.abort.abort();
+    if (!attempt.terminal)
+      await this.node!(attempt.actor, attempt.nodeId, 'chatgpt.login.cancel', {
+        attemptId: attempt.id
+      }).catch(() => undefined);
   }
   async start(actor: LoginActor, raw: unknown, registered: () => void): Promise<CodexLoginAttempt> {
     if (!this.node || this.closed) throw new Error('CHATGPT_LOGIN_UNAVAILABLE');
@@ -117,12 +126,7 @@ export class ChatgptLoginService {
     const id = this.id();
     const nonce = randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '');
     const expiresAt = this.now() + LOGIN_TTL_MS;
-    const expire = () => {
-      this.attempts.delete(id);
-      void this.node?.(actor, nodeId, 'chatgpt.login.cancel', { attemptId: id }).catch(
-        () => undefined
-      );
-    };
+    const expire = () => void this.#discard(attempt);
     const timer = setTimeout(expire, LOGIN_TTL_MS);
     timer.unref();
     const attempt: ChatgptLoginAttemptRecord = {
@@ -131,6 +135,10 @@ export class ChatgptLoginService {
       draft,
       nodeId,
       nonce,
+      // Registration follows the credential, not the machine accepting the callback.
+      hostId: target?.chatgpt?.hostId ?? 'urn:uuid:' + randomUUID(),
+      verifier: randomBytes(48).toString('base64url'),
+      abort: new AbortController(),
       expiresAt,
       timer,
       targetRevision: target?.revision,
@@ -144,8 +152,9 @@ export class ChatgptLoginService {
         await this.node(actor, nodeId, 'chatgpt.login.start', {
           attemptId: id,
           nonce,
-          ...(attempt.clientId ? { clientId: attempt.clientId, subject: attempt.subject } : {}),
-          ...(draft.socks5Url ? { socks5Url: draft.socks5Url } : {})
+          hostId: attempt.hostId,
+          codeChallenge: createHash('sha256').update(attempt.verifier).digest('base64url'),
+          ...(attempt.clientId ? { clientId: attempt.clientId } : {})
         })
       );
       if (status.status !== 'PENDING') throw new Error('CHATGPT_LOGIN_RESPONSE_INVALID');
@@ -156,6 +165,7 @@ export class ChatgptLoginService {
         uri.pathname !== '/auth/start' ||
         uri.username ||
         uri.password ||
+        !uri.port ||
         !uri.searchParams.get('ticket')
       )
         throw new Error('CHATGPT_LOGIN_RESPONSE_INVALID');
@@ -175,11 +185,7 @@ export class ChatgptLoginService {
       });
       return attempt.pending;
     } catch {
-      this.attempts.delete(id);
-      clearTimeout(attempt.timer);
-      await this.node(actor, nodeId, 'chatgpt.login.cancel', { attemptId: id }).catch(
-        () => undefined
-      );
+      await this.#discard(attempt);
       throw new Error('CHATGPT_LOGIN_START_FAILED');
     }
   }
@@ -209,6 +215,7 @@ export class ChatgptLoginService {
       return codexLoginAttemptSchema.parse({ id, type: 'CHATGPT_OAUTH', status: 'EXPIRED' });
     if (attempt.flight) return attempt.flight;
     attempt.flight = this.#completeChatgptLogin(attempt, validateCommit).finally(() => {
+      if (attempt.terminal) attempt.verifier = '';
       attempt.flight = undefined;
     });
     return attempt.flight;
@@ -230,28 +237,62 @@ export class ChatgptLoginService {
       if (
         result.attemptId !== attempt.id ||
         result.clientId === 'dynamic_agent_client' ||
-        (attempt.clientId && result.clientId !== attempt.clientId) ||
-        !result.tokens.id_token
+        (attempt.clientId && result.clientId !== attempt.clientId)
       )
         throw new Error('CHATGPT_LOGIN_RESPONSE_INVALID');
-      const jwks = await this.request(CHATGPT_JWKS_ENDPOINT, 'GET', attempt.draft.socks5Url, {});
+      if (this.attempts.get(attempt.id) !== attempt || this.now() >= attempt.expiresAt)
+        throw new Error('CHATGPT_LOGIN_EXPIRED');
+      // Bind the exchange to the validated start URL, never a callback-supplied redirect.
+      const redirect = new URL('/auth/callback', attempt.pending!.verificationUri!);
+      const { signal } = attempt.abort;
+      const response = await this.request(
+        CHATGPT_TOKEN_ENDPOINT,
+        'POST',
+        attempt.draft.socks5Url,
+        { 'content-type': 'application/x-www-form-urlencoded' },
+        new URLSearchParams({
+          grant_type: 'authorization_code',
+          client_id: result.clientId,
+          code: result.code,
+          code_verifier: attempt.verifier,
+          redirect_uri: redirect.href,
+          resource: CHATGPT_RESOURCE
+        }).toString(),
+        signal
+      );
+      if (!response.ok) throw new Error('CHATGPT_TOKEN_EXCHANGE_FAILED');
+      const parsed = chatgptTokenResponseSchema.safeParse(await safeJson(response));
+      if (!parsed.success || !parsed.data.id_token)
+        throw new Error('CHATGPT_TOKEN_RESPONSE_INVALID');
+      const tokens = parsed.data;
+      const idToken = parsed.data.id_token;
+      signal.throwIfAborted();
+      const jwks = await this.request(
+        CHATGPT_JWKS_ENDPOINT,
+        'GET',
+        attempt.draft.socks5Url,
+        {},
+        undefined,
+        signal
+      );
       if (!jwks.ok) throw new Error('CHATGPT_IDENTITY_INVALID');
-      const identity = await verifyChatgptIdentity(result.tokens.id_token, await safeJson(jwks), {
+      const identity = await verifyChatgptIdentity(idToken, await safeJson(jwks), {
         clientId: result.clientId,
         nonce: attempt.nonce,
         subject: attempt.subject,
         now: this.now()
       });
+      signal.throwIfAborted();
       const candidate: CredentialRecord = {
         id: attempt.draft.targetCredentialId ?? attempt.id,
         name: attempt.draft.name,
         type: 'CHATGPT_OAUTH',
         ownership: attempt.draft.ownership,
         status: 'ACTIVE',
-        accessToken: result.tokens.access_token,
-        refreshToken: result.tokens.refresh_token ?? '',
+        accessToken: tokens.access_token,
+        refreshToken: tokens.refresh_token ?? '',
         accountId: identity.subject,
-        accessTokenExpiresAt: this.now() + result.tokens.expires_in * 1000,
+        accessTokenExpiresAt: this.now() + tokens.expires_in * 1000,
         lastRefreshAt: this.now(),
         lastCheckedAt: this.now(),
         proxy:
@@ -266,13 +307,11 @@ export class ChatgptLoginService {
           clientId: result.clientId,
           issuer: CHATGPT_ISSUER,
           subject: identity.subject,
-          idToken: result.tokens.id_token,
-          scopes: result.tokens.scope.split(/\s+/u).filter(Boolean),
+          idToken,
+          scopes: tokens.scope.split(/\s+/u).filter(Boolean),
           earliestRefreshAt:
-            result.tokens.earliest_refresh_at === undefined
-              ? null
-              : result.tokens.earliest_refresh_at * 1000,
-          hostId: result.hostId
+            tokens.earliest_refresh_at === undefined ? null : tokens.earliest_refresh_at * 1000,
+          hostId: attempt.hostId
         }
       };
       // Recheck Node access and the live attempt after asynchronous identity validation.
@@ -281,62 +320,77 @@ export class ChatgptLoginService {
           attemptId: attempt.id
         })
       );
-      if (currentStatus.status !== 'SUCCEEDED') throw new Error('CHATGPT_LOGIN_RESPONSE_INVALID');
-      const saved = await this.mutate(async (document, connection) => {
-        if (this.attempts.get(attempt.id) !== attempt || this.now() >= attempt.expiresAt)
-          throw new Error('CHATGPT_LOGIN_EXPIRED');
-        const index = document.credentials.findIndex((c) => c.id === candidate.id);
-        const existing = document.credentials[index];
-        if (
-          attempt.targetRevision !== undefined &&
-          (!existing ||
-            existing.revision !== attempt.targetRevision ||
-            existing.type !== 'CHATGPT_OAUTH')
-        )
-          throw new Error('CHATGPT_CREDENTIAL_CHANGED');
-        if (
-          existing &&
-          !(await this.scopes.canActorManageOwnership(attempt.actor.userId, existing.ownership))
-        )
-          throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
-        await this.scopes.assertActorCanSelectOwnership(attempt.actor.userId, candidate.ownership);
-        if (existing && !sameOwnership(existing.ownership, candidate.ownership))
-          await this.scopes.assertCredentialScopeChangeAllowed(
-            existing.id,
-            candidate.ownership,
-            connection
-          );
-        if (attempt.draft.networkProxyId !== undefined)
-          await this.assertProxyBinding(
-            attempt.actor.userId,
-            attempt.draft.networkProxyId,
-            candidate.ownership,
-            connection
-          );
-        validateCommit?.();
-        if (this.attempts.get(attempt.id) !== attempt || this.now() >= attempt.expiresAt)
-          throw new Error('CHATGPT_LOGIN_EXPIRED');
-        if (
-          document.credentials.some(
-            (credential) =>
-              credential.id !== candidate.id &&
-              sameOwnership(credential.ownership, candidate.ownership) &&
-              normalizeName(credential.name) === normalizeName(candidate.name)
+      if (
+        currentStatus.status !== 'SUCCEEDED' ||
+        currentStatus.result.attemptId !== result.attemptId ||
+        currentStatus.result.clientId !== result.clientId ||
+        currentStatus.result.code !== result.code
+      )
+        throw new Error('CHATGPT_LOGIN_RESPONSE_INVALID');
+      const saved = await this.mutate(
+        async (document, connection) => {
+          if (this.attempts.get(attempt.id) !== attempt || this.now() >= attempt.expiresAt)
+            throw new Error('CHATGPT_LOGIN_EXPIRED');
+          const index = document.credentials.findIndex((c) => c.id === candidate.id);
+          const existing = document.credentials[index];
+          if (
+            attempt.targetRevision !== undefined &&
+            (!existing ||
+              existing.revision !== attempt.targetRevision ||
+              existing.type !== 'CHATGPT_OAUTH')
           )
-        )
-          throw new Error('CODEX_CREDENTIAL_NAME_CONFLICT');
-        const next = {
-          ...candidate,
-          revision: (existing?.revision ?? 0) + 1,
-          createdAt: existing?.createdAt ?? candidate.createdAt
-        };
-        if (index < 0) {
-          if (document.credentials.length >= MAX_CREDENTIALS)
-            throw new Error('CODEX_CREDENTIAL_LIMIT_REACHED');
-          document.credentials.push(next);
-        } else document.credentials[index] = next;
-        return next;
-      }, candidate.ownership);
+            throw new Error('CHATGPT_CREDENTIAL_CHANGED');
+          if (
+            existing &&
+            !(await this.scopes.canActorManageOwnership(attempt.actor.userId, existing.ownership))
+          )
+            throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
+          await this.scopes.assertActorCanSelectOwnership(
+            attempt.actor.userId,
+            candidate.ownership
+          );
+          if (existing && !sameOwnership(existing.ownership, candidate.ownership))
+            await this.scopes.assertCredentialScopeChangeAllowed(
+              existing.id,
+              candidate.ownership,
+              connection
+            );
+          if (attempt.draft.networkProxyId !== undefined)
+            await this.assertProxyBinding(
+              attempt.actor.userId,
+              attempt.draft.networkProxyId,
+              candidate.ownership,
+              connection
+            );
+          if (
+            document.credentials.some(
+              (credential) =>
+                credential.id !== candidate.id &&
+                sameOwnership(credential.ownership, candidate.ownership) &&
+                normalizeName(credential.name) === normalizeName(candidate.name)
+            )
+          )
+            throw new Error('CODEX_CREDENTIAL_NAME_CONFLICT');
+          const next = {
+            ...candidate,
+            revision: (existing?.revision ?? 0) + 1,
+            createdAt: existing?.createdAt ?? candidate.createdAt
+          };
+          if (index < 0) {
+            if (document.credentials.length >= MAX_CREDENTIALS)
+              throw new Error('CODEX_CREDENTIAL_LIMIT_REACHED');
+            document.credentials.push(next);
+          } else document.credentials[index] = next;
+          return next;
+        },
+        () => {
+          // Cancellation can race the async draft mutation. Fence the actual locked write.
+          validateCommit?.();
+          if (this.attempts.get(attempt.id) !== attempt || this.now() >= attempt.expiresAt)
+            throw new Error('CHATGPT_LOGIN_EXPIRED');
+        },
+        candidate.ownership
+      );
       this.recordAudit(attempt.actor.userId, saved, 'credential.saved');
       attempt.terminal = codexLoginAttemptSchema.parse({
         id: attempt.id,
@@ -360,9 +414,10 @@ export class ChatgptLoginService {
         code,
         message: 'ChatGPT login could not be saved.'
       });
-      await this.node!(attempt.actor, attempt.nodeId, 'chatgpt.login.cancel', {
-        attemptId: attempt.id
-      }).catch(() => undefined);
+      if (!attempt.abort.signal.aborted)
+        await this.node!(attempt.actor, attempt.nodeId, 'chatgpt.login.cancel', {
+          attemptId: attempt.id
+        }).catch(() => undefined);
       return attempt.terminal;
     }
   }

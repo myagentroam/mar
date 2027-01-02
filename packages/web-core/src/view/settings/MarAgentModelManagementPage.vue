@@ -256,7 +256,7 @@ const eligibleLoginNodes = computed(() =>
     (node) =>
       node.connected &&
       !node.disabled &&
-      node.capabilities.chatgptLogin?.apiVersion === 1 &&
+      node.capabilities.chatgptLogin?.apiVersion === 2 &&
       node.capabilities.chatgptLogin.loopback
   )
 );

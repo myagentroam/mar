@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  chatgptLoginStartSchema,
+  chatgptLoginCapabilitySchema,
+  chatgptLoginResultSchema,
   codexCredentialOwnershipSchema,
   codexCredentialDetailsSchema,
   codexCredentialSummarySchema,
@@ -1180,4 +1183,28 @@ describe('MAR Agent dynamic credential shared protocol', () => {
       expect.arrayContaining([expect.objectContaining({ status: 'BLOCKED' })])
     );
   });
+});
+
+it('negotiates callback-only ChatGPT and rejects secrets on the closed channel', () => {
+  const cap = { apiVersion: 2, loopback: true };
+  expect(chatgptLoginCapabilitySchema.parse({ ...cap, extra: true })).toEqual(cap);
+  expect(chatgptLoginCapabilitySchema.safeParse({ ...cap, apiVersion: 3 }).success).toBe(false);
+  const start = {
+    attemptId: 'id',
+    nonce: 'n'.repeat(32),
+    hostId: 'urn:uuid:test',
+    codeChallenge: 'A'.repeat(43)
+  };
+  expect(chatgptLoginStartSchema.parse(start)).toEqual(start);
+  for (const extra of [
+    { hostId: undefined },
+    { codeChallenge: 'short' },
+    { socks5Url: 'socks5://private' },
+    { verifier: 'private' }
+  ])
+    expect(chatgptLoginStartSchema.safeParse({ ...start, ...extra }).success).toBe(false);
+  const result = { attemptId: 'id', clientId: 'client', code: 'auth-code' };
+  expect(chatgptLoginResultSchema.parse(result)).toEqual(result);
+  for (const extra of [{ code: '' }, { tokens: {} }, { hostId: 'different' }])
+    expect(chatgptLoginResultSchema.safeParse({ ...result, ...extra }).success).toBe(false);
 });

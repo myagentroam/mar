@@ -347,10 +347,7 @@ export class NodeConnector {
   private readonly marAgentModelTransportTests = new MarAgentModelTransportTestService({
     modelFactory: this.marAgentRuntimeModels
   });
-  private readonly chatgptLogins = new ChatgptLoginService(() => {
-    if (!this.config) throw new Error('NODE_CONFIG_UNAVAILABLE');
-    return nodeDataDirectory(this.config, this.configPath);
-  });
+  private readonly chatgptLogins = new ChatgptLoginService();
   private readonly lifecycle: NodeLifecycle<
     NonNullable<Awaited<ReturnType<PlannedRestartHandoff['capture']>>>
   >;

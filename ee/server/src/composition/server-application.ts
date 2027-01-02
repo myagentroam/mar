@@ -245,14 +245,17 @@ export async function composeServerApplication(
     } = composeServerAccess({
       database,
       now,
-      chatgptNodeRequest: (actor, nodeId, operation, data) =>
-        nodeControl.requestNode(
+      chatgptNodeRequest: async (actor, nodeId, operation, data) => {
+        if (nodeControl.nodeCapabilities(nodeId)?.chatgptLogin?.apiVersion !== 2)
+          throw new Error('CHATGPT_LOGIN_UNAVAILABLE');
+        return nodeControl.requestNode(
           nodeId,
           operation,
           data,
           { userId: actor.userId, sessionHash: actor.sessionFingerprint },
           45_000
-        ),
+        );
+      },
       projectVersion: serverVersion,
       ...(quickStart ? { quickStart: true as const } : {}),
       ...(process.env['MAR_LICENSE_PUBLIC_KEY'] === undefined

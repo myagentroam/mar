@@ -1,27 +1,20 @@
-import { createHash, createSign, generateKeyPairSync } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { createSign, generateKeyPairSync } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  CHATGPT_JWKS_ENDPOINT,
-  CHATGPT_TOKEN_ENDPOINT,
-  verifyChatgptIdentity
-} from '@myagentroam/protocol';
+import { verifyChatgptIdentity } from '@myagentroam/protocol';
 import { ChatgptLoginService } from '../../src/service/chatgpt-login-service.js';
 
 const alice = { __requestUserId: 7, __workspaceWatchSessionHash: 'session-alice' };
 const bob = { __requestUserId: 8, __workspaceWatchSessionHash: 'session-bob' };
 const now = Math.floor(Date.now() / 1000) * 1000;
 
-const directories: string[] = [];
+const registration = {
+  hostId: 'urn:uuid:0cc03daf-4cbd-46e2-b589-d108dd675127',
+  codeChallenge: 'a'.repeat(43)
+};
 const services: ChatgptLoginService[] = [];
 
-afterEach(async () => {
+afterEach(() => {
   for (const service of services.splice(0)) service.close();
-  await Promise.all(
-    directories.splice(0).map((path) => rm(path, { recursive: true, force: true }))
-  );
 });
 
 describe('verifyChatgptIdentity', () => {
@@ -67,7 +60,7 @@ describe('verifyChatgptIdentity', () => {
 
 describe('ChatgptLoginService', () => {
   it('does not leave a listener when the control connection closes during start', async () => {
-    const service = await newService();
+    const service = newService();
     const pending = start(service, { attemptId: 'late-start', nonce: 'n'.repeat(32) });
     service.close();
     await expect(pending).rejects.toThrow('CHATGPT_LOGIN_CANCELLED');
@@ -77,10 +70,15 @@ describe('ChatgptLoginService', () => {
   });
 
   it('single-flights concurrent starts for one authenticated attempt', async () => {
-    const service = await newService();
+    const service = newService();
     await start(service, { attemptId: 'prepare-host', nonce: 'n'.repeat(32) });
     await service.remove({ ...alice, attemptId: 'prepare-host' });
-    const input = { ...alice, attemptId: 'concurrent-start', nonce: 'n'.repeat(32) };
+    const input = {
+      ...registration,
+      ...alice,
+      attemptId: 'concurrent-start',
+      nonce: 'n'.repeat(32)
+    };
     const [first, second] = await Promise.all([service.start(input), service.start(input)]);
     expect(second).toEqual(first);
     await expect(service.start({ ...input, ...bob })).rejects.toThrow('CHATGPT_LOGIN_NOT_FOUND');
@@ -88,8 +86,7 @@ describe('ChatgptLoginService', () => {
 
   it('redirects through a one-shot local entry with PKCE, nonce, actual client ID, and host ID', async () => {
     const fixture = identityFixture();
-    const calls = requestFixture(fixture);
-    const service = await newService(calls.request);
+    const service = newService();
     const attemptId = 'attempt-pkce';
     const nonce = fixture.nonce;
     const pending = await start(service, { attemptId, nonce, clientId: fixture.clientId });
@@ -109,7 +106,8 @@ describe('ChatgptLoginService', () => {
     expect(authorize.searchParams.get('code_challenge_method')).toBe('S256');
     expect(authorize.searchParams.get('scope')).toContain('openid');
     expect(authorize.searchParams.get('resource')).toBe('https://api.openai.com/v1');
-    expect(authorize.searchParams.get('ext_agent_host_id')).toMatch(/^urn:uuid:/u);
+    expect(authorize.searchParams.get('ext_agent_host_id')).toBe(registration.hostId);
+    expect(authorize.searchParams.get('code_challenge')).toBe(registration.codeChallenge);
 
     const secondEntryResponse = await fetch(verificationUri, { redirect: 'manual' });
     expect(secondEntryResponse.status).toBe(400);
@@ -119,48 +117,17 @@ describe('ChatgptLoginService', () => {
     const callbackResponse = await fetch(callback);
     expect(callbackResponse.status).toBe(200);
 
-    const tokenCall = calls.calls.find((call) => call.url === CHATGPT_TOKEN_ENDPOINT);
-    expect(tokenCall).toBeDefined();
-    const tokenBody = new URLSearchParams(String(tokenCall?.init.body));
-    expect(tokenBody.get('client_id')).toBe(fixture.clientId);
-    expect(tokenBody.get('code')).toBe('authorization-code');
-    expect(tokenBody.get('redirect_uri')).toBe(`${callback.origin}${callback.pathname}`);
-    expect(tokenBody.get('resource')).toBe('https://api.openai.com/v1');
-    expect(tokenBody.get('code_verifier')).toBeTruthy();
-    expect(
-      createHash('sha256')
-        .update(tokenBody.get('code_verifier') ?? '')
-        .digest('base64url')
-    ).toBe(authorize.searchParams.get('code_challenge'));
-    expect(calls.calls.map((call) => call.url)).toEqual([
-      CHATGPT_TOKEN_ENDPOINT,
-      CHATGPT_JWKS_ENDPOINT
-    ]);
-
-    const status = await loginStatus(service, attemptId, alice);
-    expect(status).toMatchObject({
+    expect(await loginStatus(service, attemptId, alice)).toEqual({
       status: 'SUCCEEDED',
-      result: {
-        attemptId,
-        clientId: fixture.clientId,
-        hostId: authorize.searchParams.get('ext_agent_host_id'),
-        tokens: expect.objectContaining({
-          access_token: 'access-token-secret',
-          refresh_token: 'refresh-token-secret',
-          id_token: fixture.token
-        })
-      }
+      result: { attemptId, clientId: fixture.clientId, code: 'authorization-code' }
     });
-    const callbackBody = await callbackResponse.text();
-    expect(callbackBody).not.toContain('access-token-secret');
-    expect(callbackBody).not.toContain('refresh-token-secret');
+    expect(await callbackResponse.text()).not.toContain('authorization-code');
     await expectListenerClosed(verificationUri);
   });
 
   it('rejects wrong state and callback client ID without contacting the token endpoint', async () => {
     const fixture = identityFixture();
-    const calls = requestFixture(fixture);
-    const service = await newService(calls.request);
+    const service = newService();
     const attemptId = 'attempt-rejections';
     const pending = await start(service, {
       attemptId,
@@ -177,7 +144,6 @@ describe('ChatgptLoginService', () => {
     callback.searchParams.set('state', 'wrong-state');
     callback.searchParams.set('code', 'authorization-code');
     expect((await fetch(callback)).status).toBe(400);
-    expect(calls.calls).toHaveLength(0);
     await expect(loginStatus(service, attemptId, alice)).resolves.toMatchObject({
       status: 'PENDING'
     });
@@ -185,7 +151,6 @@ describe('ChatgptLoginService', () => {
     callback.searchParams.set('state', authorize.searchParams.get('state') ?? '');
     callback.searchParams.set('client_id', 'different-client');
     expect((await fetch(callback)).status).toBe(400);
-    expect(calls.calls).toHaveLength(0);
     await expect(loginStatus(service, attemptId, alice)).resolves.toMatchObject({
       status: 'FAILED',
       code: 'CHATGPT_CALLBACK_INVALID'
@@ -193,7 +158,7 @@ describe('ChatgptLoginService', () => {
   });
 
   it('isolates attempts by authenticated user and workspace watch session', async () => {
-    const service = await newService(requestFixture(identityFixture()).request);
+    const service = newService();
     const attemptId = 'attempt-isolation';
     const pending = await start(service, {
       attemptId,
@@ -217,7 +182,7 @@ describe('ChatgptLoginService', () => {
   });
 
   it('clears the listener on cancel and on service close', async () => {
-    const service = await newService(requestFixture(identityFixture()).request);
+    const service = newService();
     const cancelled = await start(service, {
       attemptId: 'attempt-cancel',
       nonce: 'nonce-for-cancel-test-123456789012345678901234'
@@ -239,59 +204,26 @@ describe('ChatgptLoginService', () => {
     await expectListenerClosed(closedUri);
   });
 
-  it('reuses the host ID after a restart with the same private data directory', async () => {
-    const directory = await temporaryDirectory();
-    const first = registerService(new ChatgptLoginService(() => directory));
-    const firstPending = await start(first, {
-      attemptId: 'attempt-host-first',
-      nonce: 'nonce-for-host-first-123456789012345678901234'
-    });
-    if (firstPending.status !== 'PENDING' || firstPending.verificationUri === undefined)
-      throw new Error('Expected pending login');
-    const firstUri = firstPending.verificationUri;
-    const firstAuthorize = new URL(
-      requiredHeader(await fetch(firstUri, { redirect: 'manual' }), 'location')
-    );
-    const firstHostId = firstAuthorize.searchParams.get('ext_agent_host_id');
-    first.close();
-
-    const second = registerService(new ChatgptLoginService(() => directory));
-    const secondPending = await start(second, {
-      attemptId: 'attempt-host-second',
-      nonce: 'nonce-for-host-second-123456789012345678901234'
-    });
-    if (secondPending.status !== 'PENDING' || secondPending.verificationUri === undefined)
-      throw new Error('Expected pending login');
-    const secondUri = secondPending.verificationUri;
-    const secondAuthorize = new URL(
-      requiredHeader(await fetch(secondUri, { redirect: 'manual' }), 'location')
-    );
-    expect(secondAuthorize.searchParams.get('ext_agent_host_id')).toBe(firstHostId);
-    await expect(readFile(join(directory, 'chatgpt-host-id'), 'utf8')).resolves.toBe(firstHostId);
-  });
-
-  it('passes SOCKS5 proxy settings only to the fake upstream request', async () => {
-    const fixture = identityFixture();
-    const calls = requestFixture(fixture);
-    const service = await newService(calls.request);
-    const pending = await start(service, {
-      attemptId: 'attempt-proxy',
-      nonce: fixture.nonce,
-      clientId: fixture.clientId,
-      socks5Url: 'socks5://127.0.0.1:1080'
-    });
-    if (pending.status !== 'PENDING' || pending.verificationUri === undefined)
-      throw new Error('Expected pending login');
-    const verificationUri = pending.verificationUri;
-
-    const entry = await fetch(verificationUri, { redirect: 'manual' });
+  it('forwards the issued client ID for a new registration and forgets the code on ack', async () => {
+    const service = newService();
+    const attemptId = 'register';
+    const pending = await start(service, { attemptId, nonce: 'n'.repeat(32) });
+    const entry = await fetch(pending.verificationUri!, { redirect: 'manual' });
     const authorize = new URL(requiredHeader(entry, 'location'));
-    const callback = new URL(authorize.searchParams.get('redirect_uri') ?? '');
-    callback.searchParams.set('state', authorize.searchParams.get('state') ?? '');
-    callback.searchParams.set('code', 'proxy-code');
+    expect(authorize.searchParams.get('client_id')).toBe('dynamic_agent_client');
+    const callback = new URL(authorize.searchParams.get('redirect_uri')!);
+    callback.search = new URLSearchParams({
+      state: authorize.searchParams.get('state')!,
+      code: 'one-shot',
+      client_id: 'issued'
+    }).toString();
     expect((await fetch(callback)).status).toBe(200);
-    expect(calls.calls).toHaveLength(2);
-    expect(calls.calls.every((call) => call.proxy === 'socks5://127.0.0.1:1080')).toBe(true);
+    expect(service.status({ ...alice, attemptId })).toEqual({
+      status: 'SUCCEEDED',
+      result: { attemptId, code: 'one-shot', clientId: 'issued' }
+    });
+    await service.operations()['chatgpt.login.ack']({ ...alice, attemptId });
+    expect(() => service.status({ ...alice, attemptId })).toThrow('CHATGPT_LOGIN_NOT_FOUND');
   });
 });
 
@@ -360,70 +292,14 @@ function tamperSignature(token: string): string {
   return `${header}.${payload}.${bytes.toString('base64url')}`;
 }
 
-function requestFixture(fixture: IdentityFixture) {
-  const calls: RequestCall[] = [];
-  const request = async (
-    url: string,
-    init: RequestInit,
-    proxy?: string,
-    signal?: AbortSignal
-  ): Promise<Response> => {
-    calls.push({ url, init, proxy, signal });
-    if (url === CHATGPT_TOKEN_ENDPOINT) {
-      return new Response(
-        JSON.stringify({
-          access_token: 'access-token-secret',
-          refresh_token: 'refresh-token-secret',
-          id_token: fixture.token,
-          token_type: 'Bearer',
-          expires_in: 3_600,
-          scope: 'openid profile email offline_access'
-        }),
-        { headers: { 'content-type': 'application/json' } }
-      );
-    }
-    if (url === CHATGPT_JWKS_ENDPOINT) {
-      return new Response(JSON.stringify(fixture.jwks), {
-        headers: { 'content-type': 'application/json' }
-      });
-    }
-    throw new Error(`Unexpected upstream URL: ${url}`);
-  };
-  return { calls, request };
-}
-
-interface RequestCall {
-  url: string;
-  init: RequestInit;
-  proxy: string | undefined;
-  signal: AbortSignal | undefined;
-}
-
-async function newService(
-  request?: (
-    url: string,
-    init: RequestInit,
-    proxy?: string,
-    signal?: AbortSignal
-  ) => Promise<Response>
-): Promise<ChatgptLoginService> {
-  const directory = await temporaryDirectory();
-  return registerService(new ChatgptLoginService(() => directory, request));
-}
-
-function registerService(service: ChatgptLoginService): ChatgptLoginService {
+function newService() {
+  const service = new ChatgptLoginService();
   services.push(service);
   return service;
 }
 
-async function temporaryDirectory(): Promise<string> {
-  const path = await mkdtemp(join(tmpdir(), 'mar-chatgpt-login-'));
-  directories.push(path);
-  return path;
-}
-
 async function start(service: ChatgptLoginService, data: Record<string, unknown>, context = alice) {
-  return service.operations()['chatgpt.login.start']({ ...data, ...context });
+  return service.operations()['chatgpt.login.start']({ ...registration, ...data, ...context });
 }
 
 async function loginStatus(service: ChatgptLoginService, attemptId: string, context: typeof alice) {

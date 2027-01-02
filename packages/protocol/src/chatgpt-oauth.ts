@@ -28,16 +28,15 @@ export const chatgptLoginStartSchema = z
     attemptId: identifier,
     nonce: z.string().min(32).max(256),
     clientId: identifier.optional(),
-    subject: identifier.optional(),
-    socks5Url: wireUrl.max(2048).optional()
+    hostId: identifier,
+    codeChallenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/u)
   })
   .strict();
 export const chatgptLoginResultSchema = z
   .object({
     attemptId: identifier,
     clientId: identifier,
-    hostId: identifier,
-    tokens: chatgptTokenResponseSchema
+    code: z.string().min(1).max(8192)
   })
   .strict();
 export type ChatgptLoginResult = z.infer<typeof chatgptLoginResultSchema>;
@@ -55,7 +54,7 @@ export const chatgptNodeLoginStatusSchema = z.discriminatedUnion('status', [
     .strict()
 ]);
 export const chatgptLoginCapabilitySchema = z.object({
-  apiVersion: z.literal(1),
+  apiVersion: z.union([z.literal(1), z.literal(2)]),
   loopback: z.literal(true)
 });
 
